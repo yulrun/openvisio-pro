@@ -2008,14 +2008,49 @@ export function Ribbon() {
             <RibbonGroup title="Tooling">
               <div className="flex items-center gap-0.5">
                 <RibbonBtn
-                  icon={<Sparkles className="h-[18px] w-[18px]" />}
+                  icon={
+                    <span className="relative inline-flex h-5 w-5 items-center justify-center">
+                      <svg width="15" height="19" viewBox="0 0 22 28" aria-hidden="true">
+                        <path
+                          d="M1 1 H15 L21 7 V27 H1 Z"
+                          fill="#FFFFFF"
+                          stroke="#2B579A"
+                          strokeWidth="1.4"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d="M15 1 V7 H21"
+                          fill="#D6E4F7"
+                          stroke="#2B579A"
+                          strokeWidth="1.2"
+                          strokeLinejoin="round"
+                        />
+                        <line x1="5" y1="11" x2="17" y2="11" stroke="#7EA3D1" strokeWidth="1.2" />
+                        <line x1="5" y1="15" x2="17" y2="15" stroke="#7EA3D1" strokeWidth="1.2" />
+                        <line x1="5" y1="19" x2="14" y2="19" stroke="#7EA3D1" strokeWidth="1.2" />
+                        <line x1="5" y1="23" x2="11" y2="23" stroke="#7EA3D1" strokeWidth="1.2" />
+                      </svg>
+                      <Sparkles
+                        className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                        strokeWidth={2.2}
+                      />
+                    </span>
+                  }
                   label="Sanitize Sheet"
                   title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
                   onClick={() => sanitizeStencilColouring()}
                   compact
                 />
                 <RibbonBtn
-                  icon={<Sparkles className="h-[18px] w-[18px]" />}
+                  icon={
+                    <span className="relative inline-flex h-5 w-5 items-center justify-center">
+                      <LayoutGrid className="h-[17px] w-[17px] text-[#2B579A]" strokeWidth={1.75} />
+                      <Sparkles
+                        className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                        strokeWidth={2.2}
+                      />
+                    </span>
+                  }
                   label="Sanitize Stencils"
                   title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
                   onClick={() => sanitizeOpenStencilsColouring()}
