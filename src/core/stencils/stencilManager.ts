@@ -1,0 +1,562 @@
+import { isDimensionShape } from '@/core/document/dimensions';
+import {
+  cloneSheet,
+  createCell,
+  createDocument,
+  createShape,
+  getNextShapeId,
+} from '@/core/document/factory';
+import { readVsd } from '@/core/formats/vsd/chunkParsers';
+import { readVsdx } from '@/core/formats/vsdx/reader';
+import { writeVsdx } from '@/core/formats/vsdx/writer';
+import { getShapeBoundingBoxInPage } from '@/core/geometry/transforms';
+import { resolveShapeCell } from '@/core/shapesheet/inheritance';
+import { createBuiltinStencils } from '@/core/stencils/builtinStencils';
+import type {
+  VCell,
+  VDocument,
+  VMaster,
+  VPage,
+  VShape,
+  VShapeSheet,
+  VStencil,
+} from '@/types/visio';
+
+export interface InstantiateMasterOptions {
+  /** Target PinX in Visio page inches (bottom-left Y-up). */
+  pinX: number;
+  /** Target PinY in Visio page inches (bottom-left Y-up). */
+  pinY: number;
+  /** Explicit shape ID; defaults to `getNextShapeId(page)`. */
+  shapeId?: number;
+  /** Optional override text label for the placed shape. */
+  text?: string;
+}
+
+export interface StencilLoadResult {
+  stencil: VStencil;
+  warnings: string[];
+}
+
+function stripExtension(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, '');
+}
+
+function isIdentChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+/**
+ * Rewrite `Sheet.<oldId>!` formula references using `idMap` (`oldId -> newId`).
+ * Matches case-insensitively at identifier boundaries and skips text inside
+ * double-quoted string literals (`"...""..."`).
+ */
+export function rewriteFormulaSheetRefs(
+  formula: string,
+  idMap: ReadonlyMap<number, number>,
+): string {
+  if (idMap.size === 0 || formula.length < 8) {
+    return formula;
+  }
+  if (!/sheet\.\d+!/i.test(formula)) {
+    return formula;
+  }
+
+  let out = '';
+  let i = 0;
+  let inString = false;
+  const len = formula.length;
+
+  while (i < len) {
+    const ch = formula[i];
+    if (ch === '"') {
+      out += ch;
+      if (inString && i + 1 < len && formula[i + 1] === '"') {
+        out += '"';
+        i += 2;
+        continue;
+      }
+      inString = !inString;
+      i += 1;
+      continue;
+    }
+
+    if (!inString && (ch === 'S' || ch === 's') && i + 7 < len) {
+      const prev = i > 0 ? formula[i - 1] : '';
+      if (
+        (prev === '' || !isIdentChar(prev)) &&
+        formula.slice(i, i + 6).toLowerCase() === 'sheet.'
+      ) {
+        let j = i + 6;
+        while (j < len && formula[j] >= '0' && formula[j] <= '9') {
+          j += 1;
+        }
+        if (j > i + 6 && j < len && formula[j] === '!') {
+          const oldId = Number(formula.slice(i + 6, j));
+          const mappedId = idMap.get(oldId);
+          if (mappedId !== undefined) {
+            out += `${formula.slice(i, i + 6)}${mappedId}!`;
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Rewrite all `Sheet.<oldId>!` formula references in place across a sheet's
+ * singleton cells, section singleton cells, and section row cells.
+ */
+export function rewriteSheetFormulaRefs(
+  sheet: VShapeSheet,
+  idMap: ReadonlyMap<number, number>,
+): void {
+  if (idMap.size === 0) return;
+
+  for (const cell of Object.values(sheet.cells)) {
+    if (cell.formula) {
+      cell.formula = rewriteFormulaSheetRefs(cell.formula, idMap);
+    }
+  }
+
+  for (const section of Object.values(sheet.sections)) {
+    for (const cell of Object.values(section.cells)) {
+      if (cell.formula) {
+        cell.formula = rewriteFormulaSheetRefs(cell.formula, idMap);
+      }
+    }
+    for (const row of section.rows) {
+      for (const cell of Object.values(row.cells)) {
+        if (cell.formula) {
+          cell.formula = rewriteFormulaSheetRefs(cell.formula, idMap);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Recursively rewrite all `Sheet.<oldId>!` formula references across `shape`
+ * and all nested child shapes using a shared `idMap`.
+ */
+export function rewriteShapeTreeFormulaRefs(
+  shape: VShape,
+  idMap: ReadonlyMap<number, number>,
+): void {
+  if (idMap.size === 0) return;
+  rewriteSheetFormulaRefs(shape.sheet, idMap);
+  for (const child of shape.shapes) {
+    rewriteShapeTreeFormulaRefs(child, idMap);
+  }
+}
+
+function findExistingMaster(doc: VDocument, master: VMaster): VMaster | undefined {
+  const hasMasterUnique = Boolean(master.uniqueId && master.uniqueId.trim() !== '');
+  for (const existing of Object.values(doc.masters)) {
+    const hasExistingUnique = Boolean(existing.uniqueId && existing.uniqueId.trim() !== '');
+    if (hasMasterUnique && hasExistingUnique) {
+      if (existing.uniqueId === master.uniqueId) {
+        return existing;
+      }
+    } else if (existing.id === master.id && existing.nameU === master.nameU) {
+      return existing;
+    }
+  }
+  return undefined;
+}
+
+function allocateMasterId(doc: VDocument, preferredId: number): number {
+  if (!Object.prototype.hasOwnProperty.call(doc.masters, preferredId)) {
+    return preferredId;
+  }
+  let maxId = 0;
+  for (const key of Object.keys(doc.masters)) {
+    const num = Number(key);
+    if (Number.isFinite(num) && num > maxId) {
+      maxId = num;
+    }
+  }
+  return maxId + 1;
+}
+
+function isSimpleNumericFormula(formula: string | undefined): boolean {
+  if (!formula) return true;
+  return /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:\s*(?:in|in\.|"))?\s*$/i.test(
+    formula,
+  );
+}
+
+function shiftCoordinateCell(
+  doc: VDocument,
+  source: VShape,
+  target: VShape,
+  cellName: string,
+  delta: number,
+): void {
+  const existing = target.sheet.cells[cellName];
+  if (existing && existing.formula && !isSimpleNumericFormula(existing.formula)) {
+    return;
+  }
+  const resolved = existing ?? resolveShapeCell(doc, source, cellName)?.cell;
+  if (!existing && !resolved) {
+    return;
+  }
+  const baseVal =
+    resolved && typeof resolved.numericValue === 'number' && Number.isFinite(resolved.numericValue)
+      ? resolved.numericValue
+      : Number(resolved?.value ?? 0);
+  const nextVal = (Number.isFinite(baseVal) ? baseVal : 0) + delta;
+  const nextCell: VCell = {
+    name: cellName,
+    value: String(nextVal),
+    numericValue: nextVal,
+    unit: resolved?.unit ?? 'IN',
+  };
+  if (existing?.formula !== undefined) {
+    nextCell.formula = `${nextVal} in`;
+  }
+  target.sheet.cells[cellName] = nextCell;
+}
+
+function cloneMasterShapePreservingIds(source: VShape, masterId: number): VShape {
+  return {
+    id: source.id,
+    name: source.name,
+    nameU: source.nameU,
+    type: source.type,
+    masterId,
+    masterShapeId: source.masterShapeId,
+    lineStyle: source.lineStyle,
+    fillStyle: source.fillStyle,
+    textStyle: source.textStyle,
+    sheet: cloneSheet(source.sheet),
+    text: source.text ? source.text.map((r) => ({ ...r })) : undefined,
+    foreignData: source.foreignData ? { ...source.foreignData } : undefined,
+    shapes: source.shapes.map((child) => cloneMasterShapePreservingIds(child, masterId)),
+  };
+}
+
+function cloneShapeWithId(
+  source: VShape,
+  nextId: () => number,
+  masterId: number,
+  isRoot: boolean,
+  idMap: Map<number, number>,
+): VShape {
+  const newId = nextId();
+  idMap.set(source.id, newId);
+
+  const cloned: VShape = {
+    id: newId,
+    name: source.name,
+    nameU: source.nameU,
+    type: source.type,
+    masterId,
+    masterShapeId: source.id,
+    lineStyle: source.lineStyle,
+    fillStyle: source.fillStyle,
+    textStyle: source.textStyle,
+    sheet: cloneSheet(source.sheet),
+    text: source.text ? source.text.map((r) => ({ ...r })) : undefined,
+    foreignData: source.foreignData ? { ...source.foreignData } : undefined,
+    shapes: source.shapes.map((child) => cloneShapeWithId(child, nextId, masterId, false, idMap)),
+  };
+
+  if (isRoot) {
+    cloned.name = `${source.name}.${cloned.id}`;
+    cloned.nameU = `${source.nameU}.${cloned.id}`;
+  }
+  return cloned;
+}
+
+/** Create the default set of built-in Visio Pro stencils. */
+export function getDefaultStencils(): VStencil[] {
+  return createBuiltinStencils();
+}
+
+/** Search across loaded stencils for masters matching a query string. */
+export function searchStencils(
+  stencils: readonly VStencil[],
+  query: string,
+): Array<{ stencil: VStencil; master: VMaster }> {
+  const normalized = query.trim().toLowerCase();
+  const results: Array<{ stencil: VStencil; master: VMaster }> = [];
+
+  for (const stencil of stencils) {
+    for (const master of stencil.masters) {
+      if (
+        normalized === '' ||
+        master.name.toLowerCase().includes(normalized) ||
+        master.nameU.toLowerCase().includes(normalized) ||
+        (master.prompt?.toLowerCase().includes(normalized) ?? false) ||
+        stencil.title.toLowerCase().includes(normalized)
+      ) {
+        results.push({ stencil, master });
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Ensure a master definition exists inside `doc.masters` and instantiate a linked
+ * `VShape` positioned at `(pinX, pinY)` in Visio page inches.
+ */
+export function instantiateMaster(
+  doc: VDocument,
+  page: VPage,
+  master: VMaster,
+  options: InstantiateMasterOptions,
+): { shape: VShape; masterRegistered: boolean; registeredMaster: VMaster } {
+  if (master.shapes.length === 0) {
+    throw new Error(`Master "${master.name}" (ID ${master.id}) has no template shape.`);
+  }
+
+  let masterRegistered = false;
+  let registeredMaster = findExistingMaster(doc, master);
+
+  if (!registeredMaster) {
+    const newMasterId = allocateMasterId(doc, master.id);
+    registeredMaster = {
+      ...master,
+      id: newMasterId,
+      pageSheet: cloneSheet(master.pageSheet),
+      shapes: master.shapes.map((s) => cloneMasterShapePreservingIds(s, newMasterId)),
+    };
+    doc.masters[newMasterId] = registeredMaster;
+    masterRegistered = true;
+  }
+
+  let cursor = options.shapeId ?? getNextShapeId(page);
+  const allocateId = () => cursor++;
+  const idMap = new Map<number, number>();
+
+  const pageScale = page.sheet.cells.PageScale?.numericValue ?? 1;
+  const drawingScale = page.sheet.cells.DrawingScale?.numericValue ?? 1;
+  const dropScale =
+    drawingScale > 0 && Number.isFinite(pageScale / drawingScale)
+      ? pageScale / drawingScale
+      : 1;
+
+  let shape: VShape;
+
+  if (master.shapes.length > 1) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const src of registeredMaster.shapes) {
+      const box = getShapeBoundingBoxInPage([src], doc);
+      if (
+        !Number.isFinite(box.x) ||
+        !Number.isFinite(box.y) ||
+        !Number.isFinite(box.width) ||
+        !Number.isFinite(box.height)
+      ) {
+        continue;
+      }
+      if (box.x < minX) minX = box.x;
+      if (box.y < minY) minY = box.y;
+      if (box.x + box.width > maxX) maxX = box.x + box.width;
+      if (box.y + box.height > maxY) maxY = box.y + box.height;
+    }
+
+    const hasBounds = Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY);
+    const bbox = hasBounds
+      ? { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) }
+      : { x: 0, y: 0, width: 1, height: 1 };
+
+    const groupId = allocateId();
+    const clonedChildren = registeredMaster.shapes.map((src) => {
+      const child = cloneShapeWithId(src, allocateId, registeredMaster.id, false, idMap);
+      if (hasBounds) {
+        shiftCoordinateCell(doc, src, child, 'PinX', -bbox.x);
+        shiftCoordinateCell(doc, src, child, 'PinY', -bbox.y);
+        shiftCoordinateCell(doc, src, child, 'BeginX', -bbox.x);
+        shiftCoordinateCell(doc, src, child, 'BeginY', -bbox.y);
+        shiftCoordinateCell(doc, src, child, 'EndX', -bbox.x);
+        shiftCoordinateCell(doc, src, child, 'EndY', -bbox.y);
+      }
+      return child;
+    });
+
+    const groupWidth = bbox.width > 0 ? bbox.width : 1;
+    const groupHeight = bbox.height > 0 ? bbox.height : 1;
+
+    shape = createShape({
+      id: groupId,
+      name: `${master.name}.${groupId}`,
+      nameU: `${master.nameU || master.name}.${groupId}`,
+      type: 'Group',
+      pinX: options.pinX,
+      pinY: options.pinY,
+      width: groupWidth,
+      height: groupHeight,
+      shapes: clonedChildren,
+      sections: {},
+    });
+    shape.sheet.cells.LocPinX = createCell('LocPinX', groupWidth * 0.5, {
+      unit: 'IN',
+      formula: 'Width*0.5',
+    });
+    shape.sheet.cells.LocPinY = createCell('LocPinY', groupHeight * 0.5, {
+      unit: 'IN',
+      formula: 'Height*0.5',
+    });
+    shape.sheet.cells.DropOnPageScale = createCell('DropOnPageScale', dropScale, {
+      unit: 'NUM',
+      formula: String(dropScale),
+    });
+
+    rewriteShapeTreeFormulaRefs(shape, idMap);
+  } else {
+    const baseShape = registeredMaster.shapes[0];
+    shape = cloneShapeWithId(baseShape, allocateId, registeredMaster.id, true, idMap);
+    shape.masterShapeId = baseShape.id;
+
+    rewriteShapeTreeFormulaRefs(shape, idMap);
+
+    const objTypeCell = shape.sheet.cells.ObjType ?? resolveShapeCell(doc, shape, 'ObjType')?.cell;
+    const isConnector = objTypeCell?.numericValue === 2 || objTypeCell?.value === '2';
+
+    if (isConnector || isDimensionShape(shape)) {
+      const oldBeginX = shape.sheet.cells.BeginX?.numericValue ?? 0;
+      const oldBeginY = shape.sheet.cells.BeginY?.numericValue ?? 0;
+      const oldEndX = shape.sheet.cells.EndX?.numericValue ?? oldBeginX + 1.5;
+      const oldEndY = shape.sheet.cells.EndY?.numericValue ?? oldBeginY;
+      const dx = oldEndX - oldBeginX;
+      const dy = oldEndY - oldBeginY;
+      const nextBeginX = options.pinX - dx * 0.5;
+      const nextBeginY = options.pinY - dy * 0.5;
+      const nextEndX = options.pinX + dx * 0.5;
+      const nextEndY = options.pinY + dy * 0.5;
+
+      shape.sheet.cells.BeginX = {
+        name: 'BeginX',
+        value: String(nextBeginX),
+        numericValue: nextBeginX,
+        unit: 'IN',
+        formula: `${nextBeginX} in`,
+      };
+      shape.sheet.cells.BeginY = {
+        name: 'BeginY',
+        value: String(nextBeginY),
+        numericValue: nextBeginY,
+        unit: 'IN',
+        formula: `${nextBeginY} in`,
+      };
+      shape.sheet.cells.EndX = {
+        name: 'EndX',
+        value: String(nextEndX),
+        numericValue: nextEndX,
+        unit: 'IN',
+        formula: `${nextEndX} in`,
+      };
+      shape.sheet.cells.EndY = {
+        name: 'EndY',
+        value: String(nextEndY),
+        numericValue: nextEndY,
+        unit: 'IN',
+        formula: `${nextEndY} in`,
+      };
+    }
+
+    shape.sheet.cells.DropOnPageScale = createCell('DropOnPageScale', dropScale, {
+      unit: 'NUM',
+      formula: String(dropScale),
+    });
+
+    shape.sheet.cells.PinX = {
+      name: 'PinX',
+      value: String(options.pinX),
+      numericValue: options.pinX,
+      unit: 'IN',
+      formula: `${options.pinX} in`,
+    };
+    shape.sheet.cells.PinY = {
+      name: 'PinY',
+      value: String(options.pinY),
+      numericValue: options.pinY,
+      unit: 'IN',
+      formula: `${options.pinY} in`,
+    };
+  }
+
+  if (options.text !== undefined) {
+    shape.text = [{ text: options.text }];
+  }
+
+  return { shape, masterRegistered, registeredMaster };
+}
+
+/** Load a `.vssx`, `.vssm`, `.vss`, `.vsdx`, or `.vsd` file into a `VStencil`. */
+export async function loadStencilFromBytes(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<StencilLoadResult> {
+  const lower = fileName.toLowerCase();
+  const isLegacy = lower.endsWith('.vss') || lower.endsWith('.vsd') || lower.endsWith('.vst');
+
+  if (isLegacy) {
+    const result = readVsd(bytes, fileName);
+    const masters = Object.values(result.document.masters);
+    return {
+      stencil: {
+        id: `custom-${stripExtension(fileName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        title: result.document.metadata.title || stripExtension(fileName),
+        fileName,
+        readOnly: true,
+        masters,
+      },
+      warnings: result.warnings,
+    };
+  }
+
+  const result = await readVsdx(bytes, { fileName, sourceFormat: 'vssx' });
+  const masters = Object.values(result.document.masters);
+  return {
+    stencil: {
+      id: `custom-${stripExtension(fileName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      title: result.document.metadata.title || stripExtension(fileName),
+      fileName,
+      readOnly: false,
+      masters,
+    },
+    warnings: result.warnings,
+  };
+}
+
+/** Export a `VStencil` as a valid OPC XML `.vssx` binary archive. */
+export async function exportStencilToVssx(stencil: VStencil): Promise<Uint8Array> {
+  const masters: Record<number, VMaster> = {};
+  for (const master of stencil.masters) {
+    masters[master.id] = master;
+  }
+
+  const doc = createDocument({
+    title: stencil.title,
+    fileName: stencil.fileName.toLowerCase().endsWith('.vssx')
+      ? stencil.fileName
+      : `${stripExtension(stencil.fileName)}.vssx`,
+    sourceFormat: 'vssx',
+    masters,
+    pages: [],
+  });
+
+  return writeVsdx(doc, { format: 'vssx', preserveRawArchive: false });
+}

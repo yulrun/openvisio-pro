@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --visio-blue: #2B579A;
+  --visio-blue-dark: #1E447E;
+  --visio-blue-tint: #E1ECFA;
+  --visio-ribbon-bg: #F3F2F1;
+  --visio-border: #D2D0CE;
+  --visio-pasteboard: #E6E6E6;
+  --visio-text: #201F1E;
+  --visio-text-muted: #605E5C;
+}
+
+body {
+  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Roboto', sans-serif;
+  font-size: 12px;
+  color: var(--visio-text);
+  margin: 0;
+  padding: 0;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
