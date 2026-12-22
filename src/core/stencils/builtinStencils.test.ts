@@ -22,7 +22,7 @@ describe('createBuiltinStencils', () => {
       { id: 'builtin-callouts', title: 'Callouts', fileName: 'CALLOU_U.vssx', count: 9, readOnly: true },
       {
         id: 'builtin-dimensioning',
-        title: 'Dimensioning - Engineering & Architectural',
+        title: 'Dimensions',
         fileName: 'DIMENG_U.vssx',
         count: 8,
         readOnly: true,

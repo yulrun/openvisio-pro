@@ -1318,7 +1318,7 @@ function createDimensioningStencil(): VStencil {
 
   return {
     id: 'builtin-dimensioning',
-    title: 'Dimensioning - Engineering & Architectural',
+    title: 'Dimensions',
     fileName: 'DIMENG_U.vssx',
     readOnly: true,
     masters,

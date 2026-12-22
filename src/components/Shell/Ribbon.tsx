@@ -463,6 +463,7 @@ export function Ribbon() {
   const setActiveInspectorTab = useEditorStore((s) => s.setActiveInspectorTab);
   const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
   const setZoom = useEditorStore((s) => s.setZoom);
+  const fitPageToViewport = useEditorStore((s) => s.fitPageToViewport);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
@@ -2518,7 +2519,7 @@ export function Ribbon() {
                 icon={<Maximize2 className="h-4 w-4" />}
                 label="Fit Page"
                 title="Fit Page (Ctrl+Shift+W)"
-                onClick={() => setZoom(0.9)}
+                onClick={() => fitPageToViewport()}
               />
               <RibbonBtn
                 icon={<ZoomIn className="h-4 w-4" />}

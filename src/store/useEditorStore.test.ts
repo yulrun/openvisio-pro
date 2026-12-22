@@ -463,8 +463,8 @@ describe('useEditorStore', () => {
     expect(afterFit.scrollRequest?.left).toBe(0);
     expect(afterFit.scrollRequest?.top).toBe(0);
     expect(afterFit.scrollRequest?.nonce).not.toBe(req2!.nonce);
-    // Page is 8.5 x 11 in (816 x 1056 px); (750 - 48) / 1056 ≈ 0.665
-    expect(afterFit.zoom).toBeCloseTo(0.665, 2);
+    // Page is 8.5 x 11 in (816 x 1056 px); floor((750 - 84) / 1056 * 1000) / 1000 = 0.63
+    expect(afterFit.zoom).toBeCloseTo(0.63, 3);
   });
 
   it('stores, merges, resets, and undoes/redoes connector route waypoints', () => {

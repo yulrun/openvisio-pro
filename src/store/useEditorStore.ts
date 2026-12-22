@@ -172,7 +172,8 @@ function writeStorage(key: string, value: string): void {
 
 function loadInitialAutoSaveEnabled(): boolean {
   const raw = readStorage(AUTO_SAVE_ENABLED_KEY);
-  return raw === 'true' || raw === '1';
+  if (raw === null) return true;
+  return raw !== 'false' && raw !== '0';
 }
 
 function loadInitialAutoSaveIntervalMinutes(): number {
@@ -1914,10 +1915,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!page || w <= 0 || h <= 0) return;
       const pageW = page.sheet.cells.PageWidth?.numericValue ?? 8.5;
       const pageH = page.sheet.cells.PageHeight?.numericValue ?? 11;
-      const pad = 48;
+      const pad = 84;
       const zoomX = Math.max(10, w - pad) / (pageW * SCREEN_DPI);
       const zoomY = Math.max(10, h - pad) / (pageH * SCREEN_DPI);
-      const nextZoom = Math.min(4, Math.max(0.1, Number(Math.min(zoomX, zoomY).toFixed(3))));
+      const nextZoom = Math.min(4, Math.max(0.1, Math.floor(Math.min(zoomX, zoomY) * 1000) / 1000));
       set({
         zoom: nextZoom,
         panX: 0,

@@ -50,7 +50,7 @@ export function TitleBar() {
   const applyBooleanOp = useEditorStore((s) => s.applyBooleanOp);
   const validateDiagram = useEditorStore((s) => s.validateDiagram);
   const reLayoutActivePage = useEditorStore((s) => s.reLayoutActivePage);
-  const setZoom = useEditorStore((s) => s.setZoom);
+  const fitPageToViewport = useEditorStore((s) => s.fitPageToViewport);
   const newDocument = useEditorStore((s) => s.newDocument);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
@@ -236,7 +236,7 @@ export function TitleBar() {
         label: 'Fit Page to Window',
         keywords: 'zoom fit page window',
         shortcut: 'Ctrl+Shift+W',
-        run: () => setZoom(0.9),
+        run: () => fitPageToViewport(),
       },
       {
         id: 'new-flowchart',
@@ -266,7 +266,7 @@ export function TitleBar() {
       setActiveInspectorTab,
       setDialogOpen,
       setStatusMessage,
-      setZoom,
+      fitPageToViewport,
       showInspectorPane,
       toggleViewOption,
       validateDiagram,

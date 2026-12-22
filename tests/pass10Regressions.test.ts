@@ -640,4 +640,18 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     expect(getAutoSaveSnapshotKey('')).toBe('drawing1.vsdx');
     expect(supportsFileSystemAccess()).toBe(false);
   });
+
+  it('defaults AutoSave to enabled and fits 17x11 page inside viewport without scrollbars', () => {
+    const store = useEditorStore.getState();
+    expect(store.autoSaveEnabled).toBe(true);
+
+    store.newDocument('blank');
+    store.fitPageToViewport(1000, 700);
+    const { zoom, doc } = useEditorStore.getState();
+    const pageW = doc.pages[0].sheet.cells.PageWidth?.numericValue ?? 17;
+    const pageH = doc.pages[0].sheet.cells.PageHeight?.numericValue ?? 11;
+    // PASTEBOARD_PAD = 40 on each side (80px total)
+    expect(pageW * 96 * zoom + 80).toBeLessThanOrEqual(1000);
+    expect(pageH * 96 * zoom + 80).toBeLessThanOrEqual(700);
+  });
 });

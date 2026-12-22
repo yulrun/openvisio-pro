@@ -32,6 +32,7 @@ export function StatusBar() {
   const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
+  const fitPageToViewport = useEditorStore((s) => s.fitPageToViewport);
   const showShapeSheet = useEditorStore((s) => s.showShapeSheet);
   const showInspectorPane = useEditorStore((s) => s.showInspectorPane);
   const setActiveInspectorTab = useEditorStore((s) => s.setActiveInspectorTab);
@@ -192,7 +193,7 @@ export function StatusBar() {
           <span className="w-9 text-right tabular-nums">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
-            onClick={() => setZoom(0.9)}
+            onClick={() => fitPageToViewport()}
             title="Fit Page (Ctrl+Shift+W)"
             className="rounded p-0.5 hover:bg-[#E1DFDD] hover:text-[#2B579A]"
           >

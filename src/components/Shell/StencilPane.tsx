@@ -458,7 +458,7 @@ export function StencilPane() {
           title="Collapse Shapes Pane"
           aria-label="Collapse Shapes Pane"
           onClick={() => toggleViewOption('showStencilPane')}
-          className="flex h-6 w-6 items-center justify-center rounded-[2px] text-[#605E5C] transition-colors hover:bg-[#EDEBE9] hover:text-[#201F1E]"
+          className="flex h-6 w-6 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] transition-colors hover:border-[#2B579A]/50 hover:bg-[#E1ECFA] hover:text-[#2B579A]"
         >
           <ChevronsLeft className="h-3.5 w-3.5" />
         </button>

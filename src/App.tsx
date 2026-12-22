@@ -244,7 +244,7 @@ export function App() {
 
       if (mod && e.shiftKey && key === 'w') {
         e.preventDefault();
-        store.setZoom(0.9);
+        store.fitPageToViewport();
         return;
       }
 
