@@ -665,7 +665,6 @@ export function Viewport() {
     width: 1000,
     height: 800,
   });
-  const [viewportBox, setViewportBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const updateActiveGlueTarget = useCallback((next: GlueTarget | null) => {
     setActiveGlueTarget((prev) => {
@@ -721,12 +720,23 @@ export function Viewport() {
     const pageRect = pageEl.getBoundingClientRect();
     const topRect = topEl?.getBoundingClientRect();
     const leftRect = leftEl?.getBoundingClientRect();
-    setRulerMetrics({
-      originScreenX: topRect ? pageRect.left - topRect.left : PASTEBOARD_PAD,
-      originScreenY: leftRect ? pageRect.bottom - leftRect.top : PASTEBOARD_PAD + heightPx,
-      width: topRect ? topRect.width : 1000,
-      height: leftRect ? leftRect.height : 800,
-    });
+    const nextOriginX = topRect ? pageRect.left - topRect.left : PASTEBOARD_PAD;
+    const nextOriginY = leftRect ? pageRect.bottom - leftRect.top : PASTEBOARD_PAD + heightPx;
+    const nextWidth = topRect ? topRect.width : 1000;
+    const nextHeight = leftRect ? leftRect.height : 800;
+    setRulerMetrics((prev) =>
+      Math.abs(prev.originScreenX - nextOriginX) < 0.25 &&
+      Math.abs(prev.originScreenY - nextOriginY) < 0.25 &&
+      Math.abs(prev.width - nextWidth) < 0.25 &&
+      Math.abs(prev.height - nextHeight) < 0.25
+        ? prev
+        : {
+            originScreenX: nextOriginX,
+            originScreenY: nextOriginY,
+            width: nextWidth,
+            height: nextHeight,
+          },
+    );
     if (scrollEl) {
       syncViewportScroll({
         viewportWidthPx: scrollEl.clientWidth,
@@ -742,12 +752,6 @@ export function Viewport() {
   }, [heightPx, syncViewportScroll]);
 
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el) {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      setViewportBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-    }
     syncRulers();
   }, [syncRulers, zoom, pageW, pageH, showRulers]);
 
@@ -756,9 +760,6 @@ export function Viewport() {
     if (!el) return;
     const onScroll = () => syncRulers();
     const ro = new ResizeObserver(() => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      setViewportBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       syncRulers();
     });
     el.addEventListener('scroll', onScroll, { passive: true });
@@ -3676,8 +3677,10 @@ export function Viewport() {
         >
           <div
             style={{
-              width: Math.max(viewportBox.w, widthPx + PASTEBOARD_PAD * 2),
-              height: Math.max(viewportBox.h, heightPx + PASTEBOARD_PAD * 2),
+              minWidth: '100%',
+              minHeight: '100%',
+              width: widthPx + PASTEBOARD_PAD * 2,
+              height: heightPx + PASTEBOARD_PAD * 2,
               display: 'grid',
               placeItems: 'center',
               boxSizing: 'border-box',

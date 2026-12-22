@@ -169,3 +169,8 @@
   - **Sidebar Collapse Buttons (`src/components/Shell/StencilPane.tsx`, `src/components/Shell/InspectorDock.tsx`):** Styled the `«`/`»` sidebar collapse buttons with crisp white bordered frames and blue hover states so they are immediately discoverable without opening the View menu.
   - **AutoSave Default On (`src/store/useEditorStore.ts`):** Changed `loadInitialAutoSaveEnabled()` to default to `true` when no stored preference exists (while preserving explicit opt-out).
   - **Verification:** Added regression test in `tests/pass10Regressions.test.ts`; `npm run typecheck` (0 errors), `npm run test` (**27/27 files, 373/373 passed**), `npm run build` (passed in 1.73s), and visually inspected `openvisio_pass17.png` in headless Chrome 1440×900 (`AutoSave On`, `Dimensions` collapsed, crisp bordered `«`/`»` buttons).
+
+- **Pass 18 — Fix Viewport Twitch/Flicker Under Recovery Banner (2026-12-22):**
+  - **Root cause (`src/components/Canvas/Viewport.tsx`):** The pasteboard scroll wrapper used JS-measured `Math.max(viewportBox.w, ...)` / `Math.max(viewportBox.h, ...)` updated inside a `ResizeObserver`. When `AutoSaveRecoveryBanner` reduced viewport height near a scrollbar threshold, scrollbars and `ResizeObserver` feedback oscillated continuously.
+  - **Fix:** Switched the pasteboard wrapper to pure CSS `minWidth: '100%'` / `minHeight: '100%'` with explicit `width`/`height` for zoomed overflow, removed `viewportBox` state, and added a `0.25 px` equality guard to `setRulerMetrics` in `syncRulers`.
+  - **Verification:** `npm run typecheck` (0 errors), `npm run test` (**27/27 files, 373/373 passed**), `npm run build` (passed in 1.89s).
