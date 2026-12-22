@@ -17,6 +17,8 @@ import { createSheetInfoMaster, createSheetTitleMaster } from '@/core/stencils/s
 import { instantiateMaster } from '@/core/stencils/stencilManager';
 import { DRAWING_SCALE_PRESETS, detectPageRulerSpec } from '@/core/units/drawingScale';
 import { useEditorStore } from '@/store/useEditorStore';
+import { getAutoSaveSnapshotKey } from '@/utils/autoSaveStorage';
+import { supportsFileSystemAccess } from '@/utils/fileSystemAccess';
 
 describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrapping & AutoSave', () => {
   it('writes inline <PageSheet> inside pages.xml (not pageN.xml) with Tabloid Landscape and Auto-Size off', async () => {
@@ -217,7 +219,7 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
 
   it('auto-selects Details tab on new/open and sets default SITE NAME / SHEET NAME / FIG 0-00', async () => {
     const store = useEditorStore.getState();
-    store.setActiveInspectorTab('formatShape');
+    store.setActiveInspectorTab('panExplorer');
     store.newDocument('blank');
 
     const blank = useEditorStore.getState();
@@ -233,7 +235,7 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     expect(fields.find((r) => r.index === 2)?.cells.Value?.value).toBe('FIG 0-00');
 
     const bytes = await blank.saveDocumentBytes('vsdx');
-    store.setActiveInspectorTab('panZoom');
+    store.setActiveInspectorTab('panExplorer');
     await store.openFileBytes(bytes, 'Reopened.vsdx');
     expect(useEditorStore.getState().activeInspectorTab).toBe('details');
   });
@@ -480,5 +482,162 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     expect(docXml).toContain('DefaultGuideStyle="10"');
     expect(docXml).toMatch(/<StyleSheet ID="2" Name="None"/);
     expect(docXml).toMatch(/<StyleSheet ID="10" Name="Guide"/);
+  });
+
+  it('applies all 7 Shape Style templates preserving no-line and no-fill shapes and handles Undo cleanly', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+
+    // 1. Borderless, no-fill text box
+    const textBox = createShape({
+      id: 50,
+      name: 'PlainText',
+      geometry: 'rect',
+      pinX: 3,
+      pinY: 3,
+      width: 2,
+      height: 1,
+      text: 'Label Only',
+      cells: {
+        LinePattern: createCell('LinePattern', 0, { unit: 'NUM', formula: '0' }),
+        FillPattern: createCell('FillPattern', 0, { unit: 'NUM', formula: '0' }),
+        LineWeight: createCell('LineWeight', 0, { unit: 'PT', formula: '0PT' }),
+      },
+    });
+    // 2. Solid filled box with visible line
+    const solidBox = createShape({
+      id: 51,
+      name: 'SolidBox',
+      geometry: 'rect',
+      pinX: 7,
+      pinY: 3,
+      width: 2,
+      height: 1,
+      text: 'Equip',
+      fillForegnd: '#FFFFFF',
+      lineColor: '#000000',
+      lineWeightPt: 1,
+      cells: {
+        LinePattern: createCell('LinePattern', 1, { unit: 'NUM', formula: '1' }),
+        FillPattern: createCell('FillPattern', 1, { unit: 'NUM', formula: '1' }),
+      },
+    });
+    // 3. 1-D connector (no fill)
+    const conn = createShape({
+      id: 52,
+      name: 'Conn1D',
+      geometry: 'line',
+      pinX: 10,
+      pinY: 3,
+      width: 2,
+      height: 0,
+      lineColor: '#000000',
+      lineWeightPt: 1,
+      cells: {
+        ObjType: createCell('ObjType', 2, { unit: 'NUM' }),
+        LinePattern: createCell('LinePattern', 1, { unit: 'NUM', formula: '1' }),
+        FillPattern: createCell('FillPattern', 0, { unit: 'NUM', formula: '0' }),
+      },
+    });
+    // 4. Group with nested visible child
+    const nestedChild = createShape({
+      id: 54,
+      name: 'ChildBox',
+      geometry: 'rect',
+      pinX: 1,
+      pinY: 0.5,
+      width: 1,
+      height: 0.5,
+      text: 'Sub',
+      fillForegnd: '#FFFFFF',
+      lineColor: '#000000',
+      lineWeightPt: 1,
+      cells: {
+        LinePattern: createCell('LinePattern', 1, { unit: 'NUM', formula: '1' }),
+        FillPattern: createCell('FillPattern', 1, { unit: 'NUM', formula: '1' }),
+      },
+    });
+    const group = createShape({
+      id: 53,
+      name: 'GroupBox',
+      type: 'Group',
+      geometry: 'none',
+      pinX: 12,
+      pinY: 3,
+      width: 2,
+      height: 1,
+      shapes: [nestedChild],
+    });
+
+    store.addShape(textBox);
+    store.addShape(solidBox);
+    store.addShape(conn);
+    store.addShape(group);
+    store.selectShapes([50, 51, 52, 53]);
+
+    const templates = [
+      { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000', lineF: 'RGB(0,0,0)', fillF: 'RGB(255,255,255)' },
+      { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050', lineF: 'RGB(0,176,80)', fillF: 'RGB(235,241,223)' },
+      { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0', lineF: 'RGB(0,112,192)', fillF: 'RGB(198,216,240)' },
+      { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000', lineF: 'RGB(255,0,0)', fillF: 'RGB(242,220,218)' },
+      { label: 'Outside Agency', fill: '#F8E4D1', line: '#996633', text: '#996633', lineF: 'RGB(153,102,51)', fillF: 'RGB(248,228,209)' },
+      { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0', lineF: 'RGB(142,48,160)', fillF: 'RGB(238,234,242)' },
+      { label: 'Modified', fill: '#FFCCFF', line: '#FF33CC', text: '#FF33CC', lineF: 'RGB(255,51,204)', fillF: 'RGB(255,204,255)' },
+    ];
+
+    const findShape = (id: number) => {
+      const p = useEditorStore.getState().doc.pages[0];
+      for (const s of p.shapes) {
+        if (s.id === id) return s;
+        const c = s.shapes.find((ch) => ch.id === id);
+        if (c) return c;
+      }
+      return undefined;
+    };
+
+    for (const tpl of templates) {
+      store.applyQuickStyle(tpl.fill, tpl.line, tpl.text, tpl.label);
+
+      // Borderless text box: text changes, NEVER gets line or fill
+      const tb = findShape(50)!;
+      expect(tb.sheet.cells.LinePattern?.numericValue).toBe(0);
+      expect(tb.sheet.cells.FillPattern?.numericValue).toBe(0);
+      expect(tb.sheet.cells.LineWeight?.numericValue).toBe(0);
+      expect(tb.sheet.cells.LineColor).toBeUndefined();
+      expect(tb.sheet.cells.FillForegnd).toBeUndefined();
+      expect(tb.sheet.sections.Character?.rows[0]?.cells.Color?.value).toBe(tpl.text);
+      expect(tb.sheet.sections.Character?.rows[0]?.cells.Color?.formula).toBe(tpl.lineF);
+
+      // Solid box: line, fill, and text all update with RGB formulas
+      const sb = findShape(51)!;
+      expect(sb.sheet.cells.LineColor?.value).toBe(tpl.line);
+      expect(sb.sheet.cells.LineColor?.formula).toBe(tpl.lineF);
+      expect(sb.sheet.cells.FillForegnd?.value).toBe(tpl.fill);
+      expect(sb.sheet.cells.FillForegnd?.formula).toBe(tpl.fillF);
+      expect(sb.sheet.sections.Character?.rows[0]?.cells.Color?.value).toBe(tpl.text);
+
+      // Connector: line updates, NEVER gets fill
+      const c = findShape(52)!;
+      expect(c.sheet.cells.LineColor?.value).toBe(tpl.line);
+      expect(c.sheet.cells.FillPattern?.numericValue).toBe(0);
+      expect(c.sheet.cells.FillForegnd).toBeUndefined();
+
+      // Nested group child updates cleanly
+      const ch = findShape(54)!;
+      expect(ch.sheet.cells.LineColor?.value).toBe(tpl.line);
+      expect(ch.sheet.cells.FillForegnd?.value).toBe(tpl.fill);
+      expect(ch.sheet.sections.Character?.rows[0]?.cells.Color?.value).toBe(tpl.text);
+    }
+
+    // Undo cleanly reverts Modified -> Future
+    store.undo();
+    expect(findShape(51)!.sheet.cells.LineColor?.value).toBe('#8E30A0');
+    expect(findShape(51)!.sheet.cells.FillForegnd?.value).toBe('#EEEAF2');
+  });
+
+  it('normalizes AutoSave snapshot keys and degrades File System Access check gracefully in Node', () => {
+    expect(getAutoSaveSnapshotKey('  FIG 2-02.VSDX ')).toBe('fig 2-02.vsdx');
+    expect(getAutoSaveSnapshotKey('')).toBe('drawing1.vsdx');
+    expect(supportsFileSystemAccess()).toBe(false);
   });
 });

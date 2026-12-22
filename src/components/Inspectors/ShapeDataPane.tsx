@@ -725,7 +725,11 @@ function UserParameterEditor({
   );
 }
 
-export function ShapeDataPane() {
+export interface ShapeDataPaneProps {
+  embedded?: boolean;
+}
+
+export function ShapeDataPane({ embedded = false }: ShapeDataPaneProps) {
   const doc = useEditorStore((s) => s.doc);
   const activePageId = useEditorStore((s) => s.activePageId);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
@@ -737,7 +741,9 @@ export function ShapeDataPane() {
   const executeShapeAction = useEditorStore((s) => s.executeShapeAction);
 
   const [defineOpen, setDefineOpen] = useState(false);
-  const [userExpanded, setUserExpanded] = useState(true);
+  const [actionsExpanded, setActionsExpanded] = useState(false);
+  const [fieldsExpanded, setFieldsExpanded] = useState(false);
+  const [userExpanded, setUserExpanded] = useState(false);
   const [csvSummary, setCsvSummary] = useState<CsvImportSummary | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -777,6 +783,11 @@ export function ShapeDataPane() {
     return collectShapeActionGroups(doc, shape, chain);
   }, [doc, page, shape]);
 
+  const totalActionCount = useMemo(
+    () => actionGroups.reduce((sum, group) => sum + group.actions.length, 0),
+    [actionGroups],
+  );
+
   const handleCsvFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -796,11 +807,17 @@ export function ShapeDataPane() {
   return (
     <div className="flex h-full flex-col text-[11px]">
       {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] px-2 py-1.5">
-        <div className="flex items-center gap-1 truncate font-semibold text-[#323130]">
-          <Database className="h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
-          <span className="truncate">{shape ? shape.name : 'Shape Data'}</span>
-        </div>
+      <div
+        className={`flex shrink-0 items-center gap-1 border-b border-[#D2D0CE] px-2 py-1.5 ${
+          embedded ? 'justify-end bg-[#FAF9F8]' : 'justify-between bg-[#F3F2F1]'
+        }`}
+      >
+        {!embedded && (
+          <div className="flex items-center gap-1 truncate font-semibold text-[#323130]">
+            <Database className="h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
+            <span className="truncate">{shape ? shape.name : 'Shape Data'}</span>
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -884,98 +901,136 @@ export function ShapeDataPane() {
               </div>
             )}
 
-            {/* Shape Actions strip */}
+            {/* Collapsible Shape Actions section */}
             {actionGroups.length > 0 && (
-              <div className="space-y-2 border border-[#D2D0CE] bg-white p-2">
-                <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
-                  <Play className="h-3 w-3 text-[#2B579A]" />
-                  <span>Shape Actions</span>
-                </div>
-                {actionGroups.map((group) => (
-                  <div key={group.ownerShapeId} className="space-y-1">
-                    {(actionGroups.length > 1 || group.source !== 'self') && (
-                      <div className="truncate text-[10px] font-medium text-[#605E5C]">
-                        {group.ownerShapeName}
-                      </div>
-                    )}
-                    <div className="flex flex-wrap gap-1">
-                      {group.actions.map((action) => (
-                        <button
-                          key={`${group.ownerShapeId}-${String(action.rowKey)}`}
-                          type="button"
-                          disabled={action.disabled}
-                          onClick={() => executeShapeAction(group.ownerShapeId, action.rowKey)}
-                          className={`inline-flex h-6 items-center gap-1 rounded-[2px] border px-2 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                            action.checked
-                              ? 'border-[#2B579A] bg-[#E1ECFA] text-[#1E447E] hover:bg-[#D0E2F8]'
-                              : 'border-[#C8C6C4] bg-[#FAF9F8] text-[#201F1E] hover:border-[#2B579A] hover:bg-[#E1ECFA]'
-                          }`}
-                        >
-                          {action.checked && <Check className="h-3 w-3 shrink-0" />}
-                          <span className="truncate">{action.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Shape Data (Property) rows */}
-            {propertyEntries.length === 0 ? (
-              <div className="space-y-2 border border-dashed border-[#C8C6C4] bg-white p-3 text-center text-[#605E5C]">
-                <p>This shape has no Shape Data fields defined.</p>
+              <div className="border border-[#D2D0CE] bg-white">
                 <button
                   type="button"
-                  onClick={() => setDefineOpen(true)}
-                  className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-[#2B579A] px-2.5 text-[11px] font-medium text-white hover:bg-[#1E447E]"
+                  onClick={() => setActionsExpanded((prev) => !prev)}
+                  aria-expanded={actionsExpanded}
+                  className="flex h-7 w-full items-center gap-1 bg-[#F3F2F1] px-2 text-left text-[11px] font-semibold text-[#323130] hover:bg-[#EDEBE9]"
                 >
-                  <Plus className="h-3 w-3" />
-                  Define Shape Data...
+                  {actionsExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                  )}
+                  <Play className="h-3 w-3 shrink-0 text-[#2B579A]" />
+                  <span className="truncate">Shape Actions</span>
+                  <span className="ml-auto rounded-full bg-[#E1DFDD] px-1.5 py-0 text-[9px] font-semibold text-[#605E5C]">
+                    {totalActionCount}
+                  </span>
                 </button>
-              </div>
-            ) : (
-              <div className="divide-y divide-[#EDEBE9] border border-[#D2D0CE] bg-white">
-                {propertyEntries.map(({ row, origin }, idx) => {
-                  const rowName = row.name ?? `Row_${row.index ?? idx + 1}`;
-                  const label = row.cells.Label?.value || rowName;
-                  const typeCode = getPropertyTypeCode(row);
-                  const typeLabel = PROPERTY_TYPE_OPTIONS[typeCode]?.label ?? 'String';
-                  const datalistId = `${idPrefix}-${shape.id}-${rowName}`;
-                  const prompt = row.cells.Prompt?.value;
-
-                  return (
-                    <div key={rowName} className="grid grid-cols-[100px_1fr] items-center gap-2 px-2 py-1.5">
-                      <div className="min-w-0">
-                        <div
-                          className="truncate font-medium text-[#323130]"
-                          title={`${label} (${typeLabel})${origin === 'master' ? ' — Master-inherited' : ''}${prompt ? ` — ${prompt}` : ''}`}
-                        >
-                          {label}
-                        </div>
-                        <div className="flex items-center gap-1 truncate text-[9px] text-[#8A8886]">
-                          <span>{typeLabel}</span>
-                          {origin === 'master' && (
-                            <span
-                              className="rounded bg-[#EDEBE9] px-1 text-[8px] font-semibold text-[#605E5C]"
-                              title="Inherited from Master"
+                {actionsExpanded && (
+                  <div className="space-y-2 border-t border-[#D2D0CE] p-2">
+                    {actionGroups.map((group) => (
+                      <div key={group.ownerShapeId} className="space-y-1">
+                        {(actionGroups.length > 1 || group.source !== 'self') && (
+                          <div className="truncate text-[10px] font-medium text-[#605E5C]">
+                            {group.ownerShapeName}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {group.actions.map((action) => (
+                            <button
+                              key={`${group.ownerShapeId}-${String(action.rowKey)}`}
+                              type="button"
+                              disabled={action.disabled}
+                              onClick={() => executeShapeAction(group.ownerShapeId, action.rowKey)}
+                              className={`inline-flex h-6 items-center gap-1 rounded-[2px] border px-2 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                action.checked
+                                  ? 'border-[#2B579A] bg-[#E1ECFA] text-[#1E447E] hover:bg-[#D0E2F8]'
+                                  : 'border-[#C8C6C4] bg-[#FAF9F8] text-[#201F1E] hover:border-[#2B579A] hover:bg-[#E1ECFA]'
+                              }`}
                             >
-                              M
-                            </span>
-                          )}
+                              {action.checked && <Check className="h-3 w-3 shrink-0" />}
+                              <span className="truncate">{action.label}</span>
+                            </button>
+                          ))}
                         </div>
                       </div>
-                      <PropertyFieldEditor
-                        row={row}
-                        rowName={rowName}
-                        datalistId={datalistId}
-                        onChange={(val) => updateShapeDataValue(shape.id, rowName, val)}
-                      />
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Collapsible Shape Data (Property) fields section */}
+            <div className="border border-[#D2D0CE] bg-white">
+              <button
+                type="button"
+                onClick={() => setFieldsExpanded((prev) => !prev)}
+                aria-expanded={fieldsExpanded}
+                className="flex h-7 w-full items-center gap-1 bg-[#F3F2F1] px-2 text-left text-[11px] font-semibold text-[#323130] hover:bg-[#EDEBE9]"
+              >
+                {fieldsExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                )}
+                <Database className="h-3 w-3 shrink-0 text-[#2B579A]" />
+                <span className="truncate">Shape Data Fields</span>
+                <span className="ml-auto rounded-full bg-[#E1DFDD] px-1.5 py-0 text-[9px] font-semibold text-[#605E5C]">
+                  {propertyEntries.length}
+                </span>
+              </button>
+
+              {fieldsExpanded &&
+                (propertyEntries.length === 0 ? (
+                  <div className="space-y-2 border-t border-[#D2D0CE] p-3 text-center text-[#605E5C]">
+                    <p>This shape has no Shape Data fields defined.</p>
+                    <button
+                      type="button"
+                      onClick={() => setDefineOpen(true)}
+                      className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-[#2B579A] px-2.5 text-[11px] font-medium text-white hover:bg-[#1E447E]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Define Shape Data...
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#EDEBE9] border-t border-[#D2D0CE]">
+                    {propertyEntries.map(({ row, origin }, idx) => {
+                      const rowName = row.name ?? `Row_${row.index ?? idx + 1}`;
+                      const label = row.cells.Label?.value || rowName;
+                      const typeCode = getPropertyTypeCode(row);
+                      const typeLabel = PROPERTY_TYPE_OPTIONS[typeCode]?.label ?? 'String';
+                      const datalistId = `${idPrefix}-${shape.id}-${rowName}`;
+                      const prompt = row.cells.Prompt?.value;
+
+                      return (
+                        <div key={rowName} className="grid grid-cols-[100px_1fr] items-center gap-2 px-2 py-1.5">
+                          <div className="min-w-0">
+                            <div
+                              className="truncate font-medium text-[#323130]"
+                              title={`${label} (${typeLabel})${origin === 'master' ? ' — Master-inherited' : ''}${prompt ? ` — ${prompt}` : ''}`}
+                            >
+                              {label}
+                            </div>
+                            <div className="flex items-center gap-1 truncate text-[9px] text-[#8A8886]">
+                              <span>{typeLabel}</span>
+                              {origin === 'master' && (
+                                <span
+                                  className="rounded bg-[#EDEBE9] px-1 text-[8px] font-semibold text-[#605E5C]"
+                                  title="Inherited from Master"
+                                >
+                                  M
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <PropertyFieldEditor
+                            row={row}
+                            rowName={rowName}
+                            datalistId={datalistId}
+                            onChange={(val) => updateShapeDataValue(shape.id, rowName, val)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+            </div>
 
             {/* Collapsible Custom Parameters (User) section */}
             {userTarget && userTarget.rows.length > 0 && (

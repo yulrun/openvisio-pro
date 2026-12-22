@@ -156,13 +156,14 @@ const VISIO_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#B91C1C', label: 'Alert Red' },
 ];
 
-const QUICK_STYLES: ReadonlyArray<{ label: string; fill: string; line: string; text: string }> = [
-  { label: 'Visio Blue', fill: '#E1ECFA', line: '#2B579A', text: '#1E293B' },
-  { label: 'Solid Blue', fill: '#2B579A', line: '#1E447E', text: '#FFFFFF' },
-  { label: 'Teal Soft', fill: '#CCFBF1', line: '#0F766E', text: '#134E4A' },
-  { label: 'Amber Accent', fill: '#FEF3C7', line: '#B45309', text: '#78350F' },
-  { label: 'Rose Alert', fill: '#FEE2E2', line: '#B91C1C', text: '#7F1D1D' },
-  { label: 'Slate Neutral', fill: '#F1F5F9', line: '#475569', text: '#0F172A' },
+const QUICK_STYLES: ReadonlyArray<{ label: string; fill: string; line: string; text: string; tooltip: string }> = [
+  { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000', tooltip: 'Default — Lines & Text: Black, Fill: White' },
+  { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050', tooltip: 'Installing — Lines & Text: RGB(0,176,80), Fill: RGB(235,241,223)' },
+  { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0', tooltip: 'Verification — Lines & Text: RGB(0,112,192), Fill: RGB(198,216,240)' },
+  { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000', tooltip: 'Removal — Lines & Text: RGB(255,0,0), Fill: RGB(242,220,218)' },
+  { label: 'Outside Agency', fill: '#F8E4D1', line: '#996633', text: '#996633', tooltip: 'Outside Agency — Lines & Text: RGB(153,102,51), Fill: RGB(248,228,209)' },
+  { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0', tooltip: 'Future — Lines & Text: RGB(142,48,160), Fill: RGB(238,234,242)' },
+  { label: 'Modified', fill: '#FFCCFF', line: '#FF33CC', text: '#FF33CC', tooltip: 'Modified — Lines & Text: RGB(255,51,204), Fill: RGB(255,204,255)' },
 ];
 
 const FONT_SIZES_PT: readonly number[] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -1379,7 +1380,8 @@ export function Ribbon() {
   const handleValidate = () => {
     validateDiagram();
     if (!showInspectorPane) toggleViewOption('showInspectorPane');
-    setActiveInspectorTab('drawingExplorer');
+    setActiveInspectorTab('panExplorer');
+    window.dispatchEvent(new CustomEvent('openvisio:expand-explorer'));
   };
 
   const alignItems: ReadonlyArray<{ mode: AlignMode; label: string; icon: ReactNode }> = [
@@ -1882,87 +1884,96 @@ export function Ribbon() {
 
             {/* Shape Styles */}
             <RibbonGroup title="Shape Styles">
-              <div className="grid grid-cols-3 gap-0.5 pr-1">
-                {QUICK_STYLES.map((swatch) => (
+              <div className="flex flex-col justify-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <button
-                    key={swatch.label}
                     type="button"
+                    data-ribbon-trigger="true"
+                    title="Shape Fill & Transparency"
                     disabled={!hasSelection}
-                    title={`Quick Style: ${swatch.label}`}
-                    onClick={() => applyQuickStyle(swatch.fill, swatch.line, swatch.text)}
-                    className="flex h-[22px] w-[26px] items-center justify-center rounded-[2px] border text-[9px] font-semibold transition-transform hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
-                    style={{
-                      backgroundColor: swatch.fill,
-                      borderColor: swatch.line,
-                      color: swatch.text,
-                    }}
+                    onClick={(e) => togglePopover('fill', e.currentTarget)}
+                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      popover?.id === 'fill'
+                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
+                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
+                    }`}
                   >
-                    Aa
+                    <span className="flex flex-col items-center">
+                      <PaintBucket className="h-3 w-3" />
+                      <span
+                        className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
+                        style={{
+                          backgroundColor: currentFillPattern === 0 ? 'transparent' : currentFillColor,
+                        }}
+                      />
+                    </span>
+                    <span className="whitespace-nowrap">Fill</span>
+                    <ChevronDown className="h-2.5 w-2.5" />
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    data-ribbon-trigger="true"
+                    title="Line Color, Weight, Dashes, Arrows & Rounding"
+                    disabled={!hasSelection}
+                    onClick={(e) => togglePopover('line', e.currentTarget)}
+                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      popover?.id === 'line'
+                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
+                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
+                    }`}
+                  >
+                    <span className="flex flex-col items-center">
+                      <PenLine className="h-3 w-3" />
+                      <span
+                        className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
+                        style={{
+                          backgroundColor: currentLinePattern === 0 ? 'transparent' : currentLineColor,
+                        }}
+                      />
+                    </span>
+                    <span className="whitespace-nowrap">Line</span>
+                    <ChevronDown className="h-2.5 w-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-ribbon-trigger="true"
+                    title="Shadow & Shape Effects"
+                    disabled={!hasSelection}
+                    onClick={(e) => togglePopover('effects', e.currentTarget)}
+                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      popover?.id === 'effects' || (hasSelection && hasShadow)
+                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
+                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span className="whitespace-nowrap">Effects</span>
+                    <ChevronDown className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-0.5">
+                  {QUICK_STYLES.map((swatch) => (
+                    <button
+                      key={swatch.label}
+                      type="button"
+                      disabled={!hasSelection}
+                      title={swatch.tooltip}
+                      aria-label={swatch.label}
+                      onClick={() =>
+                        applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
+                      }
+                      className="flex h-[22px] w-[26px] items-center justify-center rounded-[2px] border text-[9px] font-semibold transition-transform hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
+                      style={{
+                        backgroundColor: swatch.fill,
+                        borderColor: swatch.line,
+                        color: swatch.text,
+                      }}
+                    >
+                      Aa
+                    </button>
+                  ))}
+                </div>
               </div>
-              <RibbonBtn
-                dataTrigger
-                icon={
-                  <span className="flex flex-col items-center">
-                    <PaintBucket className="h-3.5 w-3.5" />
-                    <span
-                      className="mt-0.5 h-[3px] w-4 rounded-[1px] border border-black/15"
-                      style={{
-                        backgroundColor: currentFillPattern === 0 ? 'transparent' : currentFillColor,
-                      }}
-                    />
-                  </span>
-                }
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Fill <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Shape Fill & Transparency"
-                active={popover?.id === 'fill'}
-                disabled={!hasSelection}
-                onClick={(el) => togglePopover('fill', el)}
-                compact
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={
-                  <span className="flex flex-col items-center">
-                    <PenLine className="h-3.5 w-3.5" />
-                    <span
-                      className="mt-0.5 h-[3px] w-4 rounded-[1px] border border-black/15"
-                      style={{
-                        backgroundColor: currentLinePattern === 0 ? 'transparent' : currentLineColor,
-                      }}
-                    />
-                  </span>
-                }
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Line <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Line Color, Weight, Dashes, Arrows & Rounding"
-                active={popover?.id === 'line'}
-                disabled={!hasSelection}
-                onClick={(el) => togglePopover('line', el)}
-                compact
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={<Sparkles className="h-4 w-4" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Effects <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Shadow & Shape Effects"
-                active={popover?.id === 'effects' || (hasSelection && hasShadow)}
-                disabled={!hasSelection}
-                onClick={(el) => togglePopover('effects', el)}
-                compact
-              />
             </RibbonGroup>
 
             {/* Arrange */}
@@ -2267,22 +2278,25 @@ export function Ribbon() {
             </RibbonGroup>
 
             <RibbonGroup title="Quick Styles">
-              <div className="grid grid-cols-3 gap-1 pt-0.5">
+              <div className="flex flex-wrap items-center gap-0.5 pt-0.5">
                 {QUICK_STYLES.map((swatch) => (
                   <button
                     key={swatch.label}
                     type="button"
                     disabled={!hasSelection}
-                    title={`Apply ${swatch.label} style`}
-                    onClick={() => applyQuickStyle(swatch.fill, swatch.line, swatch.text)}
-                    className="flex h-5 w-10 items-center justify-center rounded border text-[9px] font-semibold disabled:opacity-40"
+                    title={swatch.tooltip}
+                    aria-label={swatch.label}
+                    onClick={() =>
+                      applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
+                    }
+                    className="flex h-5 w-7 items-center justify-center rounded border text-[9px] font-semibold disabled:opacity-40"
                     style={{
                       backgroundColor: swatch.fill,
                       borderColor: swatch.line,
                       color: swatch.text,
                     }}
                   >
-                    Abc
+                    Aa
                   </button>
                 ))}
               </div>
@@ -2395,7 +2409,8 @@ export function Ribbon() {
                 label="Explorer"
                 onClick={() => {
                   if (!showInspectorPane) toggleViewOption('showInspectorPane');
-                  setActiveInspectorTab('drawingExplorer');
+                  setActiveInspectorTab('panExplorer');
+                  window.dispatchEvent(new CustomEvent('openvisio:expand-explorer'));
                 }}
               />
             </RibbonGroup>

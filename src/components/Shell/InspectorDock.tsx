@@ -1,9 +1,7 @@
 import { useEffect, type ComponentType } from 'react';
-import { FileText, FolderTree, Map, Paintbrush, SlidersHorizontal } from 'lucide-react';
+import { FileText, Map, SlidersHorizontal } from 'lucide-react';
 import { DetailsPane } from '@/components/Inspectors/DetailsPane';
-import { DrawingExplorerPane } from '@/components/Inspectors/DrawingExplorerPane';
-import { FormatShapePane } from '@/components/Inspectors/FormatShapePane';
-import { PanZoomPane } from '@/components/Inspectors/PanZoomPane';
+import { PanExplorerPane } from '@/components/Inspectors/PanExplorerPane';
 import { ShapeDetailsPane } from '@/components/Inspectors/ShapeDetailsPane';
 import { useEditorStore } from '@/store/useEditorStore';
 import type { InspectorTabId } from '@/types/visio';
@@ -17,9 +15,7 @@ interface InspectorTabMeta {
 const INSPECTOR_TABS: readonly InspectorTabMeta[] = [
   { id: 'details', label: 'Details', icon: FileText },
   { id: 'shapeDetails', label: 'Shape Details', icon: SlidersHorizontal },
-  { id: 'formatShape', label: 'Format', icon: Paintbrush },
-  { id: 'panZoom', label: 'Pan & Zoom', icon: Map },
-  { id: 'drawingExplorer', label: 'Explorer', icon: FolderTree },
+  { id: 'panExplorer', label: 'Pan & Explorer', icon: Map },
 ];
 
 export function InspectorDock() {
@@ -57,7 +53,7 @@ export function InspectorDock() {
                 if (isDisabled) return;
                 setActiveTab(id);
               }}
-              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-0.5 py-1.5 text-[9px] font-medium leading-tight whitespace-nowrap transition-colors ${
+              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 text-[10px] font-medium leading-tight whitespace-nowrap transition-colors ${
                 isDisabled
                   ? 'cursor-not-allowed border-transparent text-[#A19F9D] opacity-45'
                   : active
@@ -75,9 +71,7 @@ export function InspectorDock() {
       <div className="min-h-0 flex-1 overflow-hidden">
         {activeTab === 'details' && <DetailsPane />}
         {activeTab === 'shapeDetails' && hasSelection && <ShapeDetailsPane />}
-        {activeTab === 'formatShape' && <FormatShapePane />}
-        {activeTab === 'panZoom' && <PanZoomPane />}
-        {activeTab === 'drawingExplorer' && <DrawingExplorerPane />}
+        {activeTab === 'panExplorer' && <PanExplorerPane />}
       </div>
     </aside>
   );

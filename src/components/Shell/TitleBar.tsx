@@ -8,9 +8,14 @@ import {
   Search,
   Undo2,
 } from 'lucide-react';
-import { formatAutoSaveFileName } from '@/core/formats/autoSave';
+import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import { useEditorStore } from '@/store/useEditorStore';
+import {
+  deleteAutoSaveSnapshot,
+  getAutoSaveSnapshotKey,
+} from '@/utils/autoSaveStorage';
+import { saveBytesWithPicker, triggerFallbackDownload } from '@/utils/fileSystemAccess';
 
 interface CommandItem {
   id: string;
@@ -18,18 +23,6 @@ interface CommandItem {
   keywords: string;
   shortcut?: string;
   run: () => void;
-}
-
-function triggerDownload(data: BlobPart, fileName: string, mime: string): void {
-  const blob = new Blob([data], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function TitleBar() {
@@ -46,11 +39,9 @@ export function TitleBar() {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
 
-  const saveDocumentBytes = useEditorStore((s) => s.saveDocumentBytes);
   const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
   const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
   const setAutoSaveEnabled = useEditorStore((s) => s.setAutoSaveEnabled);
-  const markDocumentSaved = useEditorStore((s) => s.markDocumentSaved);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
   const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
@@ -69,14 +60,30 @@ export function TitleBar() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const handleQuickSave = async () => {
+    const store = useEditorStore.getState();
     try {
-      const bytes = await saveDocumentBytes('vsdx');
-      const copy = new Uint8Array(bytes);
-      const outName = fileName.replace(/\.(vsdx|vssx|vstx|vsdm|vssm|vstm|vsd|vss|vst)$/i, '') + '.vsdx';
-      triggerDownload(copy, outName, 'application/octet-stream');
-      markDocumentSaved(false);
+      const prevName = store.doc.metadata.fileName;
+      const bytes = await store.saveDocumentBytes('vsdx');
+      const outName =
+        prevName.replace(/\.(vsdx|vssx|vstx|vsdm|vssm|vstm|vsd|vss|vst)$/i, '') + '.vsdx';
+      const result = await saveBytesWithPicker(bytes, outName, 'vsdx');
+      if (result.saved) {
+        if (result.fileName !== prevName) {
+          store.updateDocumentMetadata({ fileName: result.fileName });
+        }
+        store.markDocumentSaved(false);
+        const prevKey = getAutoSaveSnapshotKey(prevName);
+        const nextKey = getAutoSaveSnapshotKey(result.fileName);
+        await deleteAutoSaveSnapshot(prevKey);
+        if (nextKey !== prevKey) {
+          await deleteAutoSaveSnapshot(nextKey);
+        }
+        store.setStatusMessage(`Saved "${result.fileName}".`);
+      } else if (result.method === 'cancelled') {
+        store.setStatusMessage('Save cancelled.');
+      }
     } catch (err) {
-      setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      store.setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -110,7 +117,7 @@ export function TitleBar() {
             const bytes = await exportDocumentToPdf(doc);
             const copy = new Uint8Array(bytes);
             const outName = fileName.replace(/\.[^.]+$/, '') + '.pdf';
-            triggerDownload(copy, outName, 'application/pdf');
+            triggerFallbackDownload(copy, outName, 'application/pdf');
             setStatusMessage('Exported vector PDF.');
           })();
         },
@@ -120,7 +127,7 @@ export function TitleBar() {
         label: 'Print Preview',
         keywords: 'print preview sheet paper',
         shortcut: 'Ctrl+P',
-        run: () => window.print(),
+        run: () => triggerBrowserPrint(),
       },
       {
         id: 'layers',
@@ -214,7 +221,8 @@ export function TitleBar() {
         run: () => {
           validateDiagram();
           if (!showInspectorPane) toggleViewOption('showInspectorPane');
-          setActiveInspectorTab('drawingExplorer');
+          setActiveInspectorTab('panExplorer');
+          window.dispatchEvent(new CustomEvent('openvisio:expand-explorer'));
         },
       },
       {
@@ -308,7 +316,7 @@ export function TitleBar() {
           role="switch"
           aria-checked={autoSaveEnabled}
           onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
-          title={`AutoSave (every ${autoSaveIntervalMinutes} min) → ${formatAutoSaveFileName(fileName, 'vsdx')}`}
+          title={`AutoSave (every ${autoSaveIntervalMinutes} min) to browser recovery storage (IndexedDB)`}
           className={`ml-0.5 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
             autoSaveEnabled
               ? 'bg-white/25 text-white ring-1 ring-white/40'

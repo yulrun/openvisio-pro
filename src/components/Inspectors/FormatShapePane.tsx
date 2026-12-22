@@ -229,7 +229,11 @@ function SwatchPicker({ value, disabled, onChange }: SwatchPickerProps) {
   );
 }
 
-export function FormatShapePane() {
+export interface FormatShapePaneProps {
+  embedded?: boolean;
+}
+
+export function FormatShapePane({ embedded = false }: FormatShapePaneProps) {
   const doc = useEditorStore((s) => s.doc);
   const activePageId = useEditorStore((s) => s.activePageId);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
@@ -239,10 +243,10 @@ export function FormatShapePane() {
   const beginTransaction = useEditorStore((s) => s.beginTransaction);
   const commitTransaction = useEditorStore((s) => s.commitTransaction);
 
-  const [openFill, setOpenFill] = useState(true);
-  const [openLine, setOpenLine] = useState(true);
+  const [openFill, setOpenFill] = useState(false);
+  const [openLine, setOpenLine] = useState(false);
   const [openShadow, setOpenShadow] = useState(false);
-  const [openText, setOpenText] = useState(true);
+  const [openText, setOpenText] = useState(false);
   const [customTextAngleInput, setCustomTextAngleInput] = useState<string | null>(null);
 
   const page = useMemo(
@@ -258,10 +262,12 @@ export function FormatShapePane() {
   if (!shape) {
     return (
       <div className="flex h-full flex-col text-[11px]">
-        <div className="flex shrink-0 items-center gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] px-2 py-1.5 font-semibold text-[#323130]">
-          <Paintbrush className="h-3.5 w-3.5 text-[#2B579A]" />
-          Format Shape
-        </div>
+        {!embedded && (
+          <div className="flex shrink-0 items-center gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] px-2 py-1.5 font-semibold text-[#323130]">
+            <Paintbrush className="h-3.5 w-3.5 text-[#2B579A]" />
+            Format Shape
+          </div>
+        )}
         <div className="p-3 text-center text-[#605E5C]">
           Select a shape to format its fill, line, shadow, and text style.
         </div>
@@ -446,18 +452,26 @@ export function FormatShapePane() {
 
   return (
     <div className="flex h-full flex-col text-[11px]">
-      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] px-2 py-1.5">
-        <div className="flex min-w-0 items-center gap-1 font-semibold text-[#323130]">
-          <Paintbrush className="h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
-          <span className="truncate">{shape.name}</span>
+      {!embedded && (
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] px-2 py-1.5">
+          <div className="flex min-w-0 items-center gap-1 font-semibold text-[#323130]">
+            <Paintbrush className="h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
+            <span className="truncate">{shape.name}</span>
+          </div>
+          {lockFormat && (
+            <span className="flex items-center gap-0.5 rounded-[2px] bg-[#FEF3C7] px-1 py-0.5 text-[10px] font-medium text-[#92400E]">
+              <Lock className="h-2.5 w-2.5" />
+              Locked
+            </span>
+          )}
         </div>
-        {lockFormat && (
-          <span className="flex items-center gap-0.5 rounded-[2px] bg-[#FEF3C7] px-1 py-0.5 text-[10px] font-medium text-[#92400E]">
-            <Lock className="h-2.5 w-2.5" />
-            Locked
-          </span>
-        )}
-      </div>
+      )}
+      {embedded && lockFormat && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-[#F3D9A4] bg-[#FEF3C7] px-2 py-1 text-[10px] font-medium text-[#92400E]">
+          <Lock className="h-2.5 w-2.5 shrink-0" />
+          <span>Formatting is locked on this shape</span>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         {/* FILL */}

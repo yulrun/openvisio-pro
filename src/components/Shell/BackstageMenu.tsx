@@ -15,6 +15,7 @@ import {
   Info,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   ScrollText,
   ShieldCheck,
@@ -36,6 +37,22 @@ import {
   type TemplateId,
 } from '@/store/useEditorStore';
 import type { VDocumentMetadata, VShape } from '@/types/visio';
+import {
+  AUTOSAVE_UPDATED_EVENT,
+  clearAllAutoSaveSnapshots,
+  deleteAutoSaveSnapshot,
+  getAutoSaveSnapshotKey,
+  listAutoSaveSnapshots,
+  saveAutoSaveSnapshot,
+  type AutoSaveSnapshotRecord,
+} from '@/utils/autoSaveStorage';
+import {
+  clearActiveFileHandle,
+  openFileWithPicker,
+  saveBytesWithPicker,
+  supportsFileSystemAccess,
+  triggerFallbackDownload,
+} from '@/utils/fileSystemAccess';
 
 export type BackstageSection = 'info' | 'new' | 'open' | 'save' | 'export';
 
@@ -149,6 +166,7 @@ export function BackstageMenu() {
   const [newPropName, setNewPropName] = useState('');
   const [newPropValue, setNewPropValue] = useState('');
   const [copiedLog, setCopiedLog] = useState(false);
+  const [recoverySnapshots, setRecoverySnapshots] = useState<AutoSaveSnapshotRecord[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -245,6 +263,22 @@ export function BackstageMenu() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showBackstage, legacyUpgradePrompt, setShowBackstage]);
 
+  useEffect(() => {
+    if (!showBackstage || section !== 'save') return;
+    let cancelled = false;
+    const refresh = () => {
+      void listAutoSaveSnapshots().then((records) => {
+        if (!cancelled) setRecoverySnapshots(records);
+      });
+    };
+    refresh();
+    window.addEventListener(AUTOSAVE_UPDATED_EVENT, refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AUTOSAVE_UPDATED_EVENT, refresh);
+    };
+  }, [showBackstage, section]);
+
   if (!showBackstage) return null;
 
   const activePage = doc.pages.find((p) => p.id === activePageId) ?? doc.pages[0];
@@ -264,14 +298,41 @@ export function BackstageMenu() {
     }
   };
 
+  const handleBrowseOpen = async () => {
+    const picked = await openFileWithPicker();
+    if (picked === undefined) {
+      fileInputRef.current?.click();
+      return;
+    }
+    if (picked === null) {
+      return;
+    }
+    await handleOpenFile(picked.file);
+  };
+
   const handleSave = async () => {
-    setBusyLabel(`Saving ${saveFileName}...`);
+    const targetName = replaceExtension(saveFileName, saveFormat);
+    const prevName = doc.metadata.fileName;
+    setBusyLabel(`Saving ${targetName}...`);
     try {
       const bytes = await saveDocumentBytes(saveFormat);
-      const copy = new Uint8Array(bytes);
-      triggerBlobDownload(copy, replaceExtension(saveFileName, saveFormat), 'application/octet-stream');
-      markDocumentSaved(false);
-      setShowBackstage(false);
+      const result = await saveBytesWithPicker(bytes, targetName, saveFormat);
+      if (result.saved) {
+        if (result.fileName !== prevName) {
+          updateDocumentMetadata({ fileName: result.fileName });
+        }
+        markDocumentSaved(false);
+        const prevKey = getAutoSaveSnapshotKey(prevName);
+        const nextKey = getAutoSaveSnapshotKey(result.fileName);
+        await deleteAutoSaveSnapshot(prevKey);
+        if (nextKey !== prevKey) {
+          await deleteAutoSaveSnapshot(nextKey);
+        }
+        setStatusMessage(`Saved "${result.fileName}".`);
+        setShowBackstage(false);
+      } else if (result.method === 'cancelled') {
+        setStatusMessage('Save cancelled.');
+      }
     } catch (err) {
       setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -280,19 +341,56 @@ export function BackstageMenu() {
   };
 
   const handleAutoSaveNow = async () => {
-    const outName = formatAutoSaveFileName(saveFileName || doc.metadata.fileName, 'vsdx');
-    setBusyLabel(`Auto-saving ${outName}...`);
+    const targetName = doc.metadata.fileName || saveFileName;
+    setBusyLabel(`Saving recovery snapshot for ${targetName}...`);
     try {
       const bytes = await saveDocumentBytes('vsdx');
-      const copy = new Uint8Array(bytes);
-      triggerBlobDownload(copy, outName, 'application/octet-stream');
-      markDocumentSaved(true);
-      setStatusMessage(`Auto-saved "${outName}".`);
+      const snapshot = await saveAutoSaveSnapshot({
+        fileName: targetName,
+        title: doc.metadata.title,
+        savedAt: new Date().toISOString(),
+        pageCount: doc.pages.length,
+        bytes,
+      });
+      if (snapshot) {
+        markDocumentSaved(true);
+        setStatusMessage(`Saved recovery snapshot for "${targetName}".`);
+      } else {
+        setStatusMessage('Browser recovery storage (IndexedDB) is unavailable.');
+      }
     } catch (err) {
       setStatusMessage(`Auto-save failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyLabel(null);
     }
+  };
+
+  const handleRestoreSnapshot = async (snapshot: AutoSaveSnapshotRecord) => {
+    setBusyLabel(`Restoring ${snapshot.fileName}...`);
+    try {
+      clearActiveFileHandle();
+      await openFileBytes(snapshot.bytes, snapshot.fileName);
+      setStatusMessage(`Recovered "${snapshot.fileName}" from browser AutoSave.`);
+      setShowBackstage(false);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleDownloadSnapshot = (snapshot: AutoSaveSnapshotRecord) => {
+    const outName = formatAutoSaveFileName(snapshot.fileName, 'vsdx');
+    triggerFallbackDownload(snapshot.bytes, outName, 'application/octet-stream');
+    setStatusMessage(`Downloaded recovery copy "${outName}".`);
+  };
+
+  const handleDeleteSnapshot = async (snapshot: AutoSaveSnapshotRecord) => {
+    await deleteAutoSaveSnapshot(snapshot.id);
+    setStatusMessage(`Deleted recovery snapshot for "${snapshot.fileName}".`);
+  };
+
+  const handleClearAllSnapshots = async () => {
+    await clearAllAutoSaveSnapshots();
+    setStatusMessage('Cleared all browser recovery snapshots.');
   };
 
   const handleExportPdf = async () => {
@@ -432,7 +530,10 @@ export function BackstageMenu() {
                   <button
                     key={tpl.id}
                     type="button"
-                    onClick={() => newDocument(tpl.id)}
+                    onClick={() => {
+                      clearActiveFileHandle();
+                      newDocument(tpl.id);
+                    }}
                     className="group flex flex-col overflow-hidden rounded border border-[#D2D0CE] bg-white text-left transition-all hover:border-[#2B579A] hover:shadow-md"
                   >
                     <div className="flex h-36 w-full items-center justify-center border-b border-[#EDEBE9] bg-[#FAF9F8] p-3 transition-colors group-hover:bg-[#E1ECFA]/35">
@@ -471,6 +572,7 @@ export function BackstageMenu() {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
+                    clearActiveFileHandle();
                     void handleOpenFile(file);
                   }
                   e.target.value = '';
@@ -488,6 +590,7 @@ export function BackstageMenu() {
                   setIsDraggingFile(false);
                   const file = e.dataTransfer.files?.[0];
                   if (file) {
+                    clearActiveFileHandle();
                     void handleOpenFile(file);
                   }
                 }}
@@ -510,7 +613,7 @@ export function BackstageMenu() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => void handleBrowseOpen()}
                   className="mt-5 rounded bg-[#2B579A] px-5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#1E447E]"
                 >
                   Browse Computer...
@@ -620,7 +723,7 @@ export function BackstageMenu() {
                     className="flex items-center gap-1.5 rounded bg-[#2B579A] px-5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#1E447E]"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    Save &amp; Download
+                    {supportsFileSystemAccess() ? 'Save' : 'Save & Download'}
                   </button>
                 </div>
               </div>
@@ -630,7 +733,7 @@ export function BackstageMenu() {
                   <div>
                     <h2 className="text-[13px] font-semibold text-[#201F1E]">Auto-Save</h2>
                     <p className="text-[11px] text-[#605E5C]">
-                      Periodically downloads a backup copy when there are unsaved changes.
+                      Periodically stores recovery snapshots in browser storage (IndexedDB) when there are unsaved changes.
                     </p>
                   </div>
                   <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[#323130]">
@@ -696,8 +799,77 @@ export function BackstageMenu() {
                     className="flex items-center gap-1.5 rounded border border-[#2B579A]/40 bg-white px-3 py-1 text-[11px] font-semibold text-[#2B579A] hover:bg-[#E1ECFA]"
                   >
                     <Save className="h-3 w-3" />
-                    Save AutoSave Now
+                    Save Snapshot Now
                   </button>
+                </div>
+
+                <div className="border-t border-[#E1DFDD] pt-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-[12px] font-semibold text-[#201F1E]">
+                      Browser Recovery Snapshots (AutoSave)
+                    </h3>
+                    <button
+                      type="button"
+                      disabled={recoverySnapshots.length === 0}
+                      onClick={() => void handleClearAllSnapshots()}
+                      className="inline-flex items-center gap-1 rounded border border-[#C8C6C4] bg-white px-2 py-0.5 text-[11px] font-medium text-[#A4262C] hover:border-[#D13438] hover:bg-[#FDE7E9] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Clear All
+                    </button>
+                  </div>
+
+                  {recoverySnapshots.length === 0 ? (
+                    <p className="text-[11px] text-[#605E5C]">
+                      No recovery snapshots saved in this browser yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EDEBE9] rounded border border-[#D2D0CE] bg-white">
+                      {recoverySnapshots.map((snap) => (
+                        <div
+                          key={snap.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-[#201F1E]">
+                              {snap.fileName}
+                            </div>
+                            <div className="text-[10px] text-[#605E5C]">
+                              {formatIso(snap.savedAt)} • {snap.pageCount} page
+                              {snap.pageCount === 1 ? '' : 's'} • {formatByteSize(snap.sizeBytes)}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleRestoreSnapshot(snap)}
+                              className="inline-flex items-center gap-1 rounded bg-[#2B579A] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1E447E]"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Restore
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSnapshot(snap)}
+                              className="inline-flex items-center gap-1 rounded border border-[#C8C6C4] bg-white px-2 py-0.5 text-[11px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+                            >
+                              <Download className="h-3 w-3" />
+                              Download
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSnapshot(snap)}
+                              title={`Delete snapshot for "${snap.fileName}"`}
+                              className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-[11px] font-medium text-[#A4262C] hover:border-[#F1707B] hover:bg-[#FDE7E9]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </section>

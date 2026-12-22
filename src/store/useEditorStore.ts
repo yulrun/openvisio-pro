@@ -1590,7 +1590,7 @@ export interface EditorState {
   flipSelectedShapes: (axis: 'x' | 'y') => void;
   rotateSelectedShapes90: (direction: 'cw' | 'ccw') => void;
   applyBooleanOp: (op: BooleanOp) => void;
-  applyQuickStyle: (fill: string, line: string, textColor?: string) => void;
+  applyQuickStyle: (fill: string, line: string, textColor?: string, label?: string) => void;
   applyTheme: (themeId: ThemePresetId) => void;
   reLayoutActivePage: () => void;
   validateDiagram: () => string[];
@@ -5043,48 +5043,337 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }
     },
 
-    applyQuickStyle: (fill, line, textColor) => {
+    applyQuickStyle: (fill, line, textColor, label) => {
       const { doc, activePageId, selectedShapeIds } = get();
       const page = getPageById(doc, activePageId);
       if (!page || selectedShapeIds.length === 0) return;
 
-      let current = doc;
-      commandStack.beginTransaction('Apply Quick Style');
-      for (const id of selectedShapeIds) {
-        const shape = findShapeRecursive(page.shapes, id);
-        if (!shape || readBoolCell(doc, shape, 'LockFormat')) continue;
+      const hexToRgbFormulaLocal = (hex: string): string => {
+        const cleaned = hex.trim();
+        const m6 = /^#([0-9a-fA-F]{6})$/.exec(cleaned);
+        if (m6) {
+          const v = m6[1];
+          return `RGB(${parseInt(v.slice(0, 2), 16)},${parseInt(v.slice(2, 4), 16)},${parseInt(v.slice(4, 6), 16)})`;
+        }
+        const m3 = /^#([0-9a-fA-F]{3})$/.exec(cleaned);
+        if (m3) {
+          const v = m3[1];
+          return `RGB(${parseInt(v[0] + v[0], 16)},${parseInt(v[1] + v[1], 16)},${parseInt(v[2] + v[2], 16)})`;
+        }
+        return cleaned;
+      };
 
-        if (!isConnectorShape(shape)) {
-          current = commandStack.execute(
-            createSetCellCommand(
-              { kind: 'shape', pageId: activePageId, shapeId: id },
-              'FillForegnd',
-              createCell('FillForegnd', fill, { unit: 'COLOR' }),
-            ),
-            current,
-          );
+      const readResolvedNum = (
+        d: VDocument,
+        shape: VShape,
+        cellName: string,
+        fallback: number,
+      ): number => {
+        const resolved = resolveShapeCell(d, shape, cellName);
+        if (!resolved) return fallback;
+        if (
+          typeof resolved.cell.numericValue === 'number' &&
+          Number.isFinite(resolved.cell.numericValue)
+        ) {
+          return resolved.cell.numericValue;
         }
-        current = commandStack.execute(
-          createSetCellCommand(
-            { kind: 'shape', pageId: activePageId, shapeId: id },
-            'LineColor',
-            createCell('LineColor', line, { unit: 'COLOR' }),
-          ),
-          current,
-        );
-        if (textColor) {
-          current = commandStack.execute(
-            createSetCellCommand(
-              { kind: 'shape', pageId: activePageId, shapeId: id, sectionKey: 'Character', rowKey: 0 },
-              'Color',
-              createCell('Color', textColor, { unit: 'COLOR' }),
-            ),
-            current,
-          );
+        const n = Number(resolved.cell.value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+
+      const cellIsTruthy = (cell: VCell | undefined): boolean => {
+        if (!cell) return false;
+        const val = cell.numericValue ?? Number(cell.value);
+        if (Number.isFinite(val)) return val !== 0;
+        return cell.value.trim().toLowerCase() === 'true';
+      };
+
+      const getGeometrySections = (d: VDocument, shape: VShape): VSection[] => {
+        const effectiveSections = resolveEffectiveSections(d, shape);
+        return Object.entries(effectiveSections)
+          .filter(
+            ([key, entry]) =>
+              key === 'Geometry' ||
+              key.startsWith('Geometry:') ||
+              entry.section.name === 'Geometry',
+          )
+          .map(([, entry]) => entry.section);
+      };
+
+      const shapeHasVisibleLine = (d: VDocument, shape: VShape): boolean => {
+        const linePattern = readResolvedNum(d, shape, 'LinePattern', 1);
+        if (Math.round(linePattern) === 0) return false;
+        const lineWeight = readResolvedNum(d, shape, 'LineWeight', 0.75 / 72);
+        if (lineWeight <= 0) return false;
+        const geomSections = getGeometrySections(d, shape);
+        if (geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine))) {
+          return false;
         }
+        return true;
+      };
+
+      const shapeHasVisibleFill = (d: VDocument, shape: VShape): boolean => {
+        if (isConnectorShape(shape)) return false;
+        const fillPattern = readResolvedNum(d, shape, 'FillPattern', 1);
+        if (Math.round(fillPattern) === 0) return false;
+        const geomSections = getGeometrySections(d, shape);
+        return geomSections.some((sec) => !cellIsTruthy(sec.cells.NoFill));
+      };
+
+      const collectTargetShapeIds = (rootPage: VPage, roots: readonly number[]): number[] => {
+        const visited = new Set<number>();
+        const ordered: number[] = [];
+        const visit = (s: VShape): void => {
+          if (visited.has(s.id)) return;
+          visited.add(s.id);
+          ordered.push(s.id);
+          if (s.type === 'Group' && s.shapes.length > 0) {
+            for (const child of s.shapes) {
+              visit(child);
+            }
+          }
+        };
+        for (const id of roots) {
+          const shape = findShapeRecursive(rootPage.shapes, id);
+          if (shape) visit(shape);
+        }
+        return ordered;
+      };
+
+      interface QuickStyleUndoEntry {
+        shapeId: number;
+        sectionKey?: 'Character';
+        rowArrayIdx?: number;
+        cellName: string;
+        existed: boolean;
+        prevCell: VCell | undefined;
+        createdSection: boolean;
+        createdRow: boolean;
       }
-      commandStack.commit();
-      commitDoc(current, activePageId);
+
+      interface QuickStylePlannedMutation {
+        shapeId: number;
+        sectionKey?: 'Character';
+        rowArrayIdx?: number;
+        cellName: string;
+        nextCell: VCell;
+        createSectionIfMissing?: boolean;
+        createRowIndexZero?: boolean;
+      }
+
+      const lineFormula = hexToRgbFormulaLocal(line);
+      const fillFormula = hexToRgbFormulaLocal(fill);
+      const textFormula = textColor ? hexToRgbFormulaLocal(textColor) : undefined;
+      const commandLabel = label ? `Apply Style: ${label}` : 'Apply Quick Style';
+
+      let captured = false;
+      const undoEntries: QuickStyleUndoEntry[] = [];
+      const planned: QuickStylePlannedMutation[] = [];
+
+      const cmd: Command<VDocument> = {
+        label: commandLabel,
+        timestamp: Date.now(),
+        execute(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const shapeMap = buildShapeMapRecursive(nextPage.shapes);
+
+          if (!captured) {
+            const targetIds = collectTargetShapeIds(nextPage, selectedShapeIds);
+            for (const shapeId of targetIds) {
+              const shape = shapeMap.get(shapeId);
+              if (!shape || readBoolCell(d, shape, 'LockFormat')) continue;
+
+              if (shapeHasVisibleLine(d, shape)) {
+                const existed = Object.prototype.hasOwnProperty.call(shape.sheet.cells, 'LineColor');
+                const nextCell = createCell('LineColor', line, {
+                  unit: 'COLOR',
+                  formula: lineFormula,
+                });
+                undoEntries.push({
+                  shapeId,
+                  cellName: 'LineColor',
+                  existed,
+                  prevCell: existed ? structuredClone(shape.sheet.cells.LineColor) : undefined,
+                  createdSection: false,
+                  createdRow: false,
+                });
+                planned.push({ shapeId, cellName: 'LineColor', nextCell });
+                shape.sheet.cells.LineColor = nextCell;
+              }
+
+              if (shapeHasVisibleFill(d, shape)) {
+                const existed = Object.prototype.hasOwnProperty.call(
+                  shape.sheet.cells,
+                  'FillForegnd',
+                );
+                const nextCell = createCell('FillForegnd', fill, {
+                  unit: 'COLOR',
+                  formula: fillFormula,
+                });
+                undoEntries.push({
+                  shapeId,
+                  cellName: 'FillForegnd',
+                  existed,
+                  prevCell: existed ? structuredClone(shape.sheet.cells.FillForegnd) : undefined,
+                  createdSection: false,
+                  createdRow: false,
+                });
+                planned.push({ shapeId, cellName: 'FillForegnd', nextCell });
+                shape.sheet.cells.FillForegnd = nextCell;
+              }
+
+              if (textColor && textFormula) {
+                const existingCharSec = shape.sheet.sections.Character;
+                const activeRowIndices: number[] = [];
+                if (existingCharSec) {
+                  existingCharSec.rows.forEach((row, idx) => {
+                    if (!row.del) activeRowIndices.push(idx);
+                  });
+                }
+
+                if (activeRowIndices.length > 0 && existingCharSec) {
+                  for (const rowArrayIdx of activeRowIndices) {
+                    const row = existingCharSec.rows[rowArrayIdx];
+                    const existed = Object.prototype.hasOwnProperty.call(row.cells, 'Color');
+                    const nextCell = createCell('Color', textColor, {
+                      unit: 'COLOR',
+                      formula: textFormula,
+                    });
+                    undoEntries.push({
+                      shapeId,
+                      sectionKey: 'Character',
+                      rowArrayIdx,
+                      cellName: 'Color',
+                      existed,
+                      prevCell: existed ? structuredClone(row.cells.Color) : undefined,
+                      createdSection: false,
+                      createdRow: false,
+                    });
+                    planned.push({
+                      shapeId,
+                      sectionKey: 'Character',
+                      rowArrayIdx,
+                      cellName: 'Color',
+                      nextCell,
+                    });
+                    row.cells.Color = nextCell;
+                  }
+                } else if (shape.text?.some((r) => r.text.length > 0)) {
+                  const createdSection = !existingCharSec;
+                  let charSec = existingCharSec;
+                  if (!charSec) {
+                    charSec = { name: 'Character', cells: {}, rows: [] };
+                    shape.sheet.sections.Character = charSec;
+                  }
+                  const rowArrayIdx = charSec.rows.length;
+                  const nextCell = createCell('Color', textColor, {
+                    unit: 'COLOR',
+                    formula: textFormula,
+                  });
+                  charSec.rows.push({
+                    index: 0,
+                    cells: { Color: nextCell },
+                  });
+                  undoEntries.push({
+                    shapeId,
+                    sectionKey: 'Character',
+                    rowArrayIdx,
+                    cellName: 'Color',
+                    existed: false,
+                    prevCell: undefined,
+                    createdSection,
+                    createdRow: true,
+                  });
+                  planned.push({
+                    shapeId,
+                    sectionKey: 'Character',
+                    rowArrayIdx,
+                    cellName: 'Color',
+                    nextCell,
+                    createSectionIfMissing: createdSection,
+                    createRowIndexZero: true,
+                  });
+                }
+              }
+            }
+            captured = true;
+          } else {
+            for (const mut of planned) {
+              const shape = shapeMap.get(mut.shapeId);
+              if (!shape) continue;
+              if (!mut.sectionKey) {
+                shape.sheet.cells[mut.cellName] = structuredClone(mut.nextCell);
+                continue;
+              }
+              let charSec = shape.sheet.sections.Character;
+              if (!charSec && mut.createSectionIfMissing) {
+                charSec = { name: 'Character', cells: {}, rows: [] };
+                shape.sheet.sections.Character = charSec;
+              }
+              if (!charSec) continue;
+              if (mut.createRowIndexZero) {
+                charSec.rows.push({
+                  index: 0,
+                  cells: { [mut.cellName]: structuredClone(mut.nextCell) },
+                });
+              } else if (mut.rowArrayIdx !== undefined && charSec.rows[mut.rowArrayIdx]) {
+                charSec.rows[mut.rowArrayIdx].cells[mut.cellName] = structuredClone(mut.nextCell);
+              }
+            }
+          }
+
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+        undo(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const shapeMap = buildShapeMapRecursive(nextPage.shapes);
+
+          for (let i = undoEntries.length - 1; i >= 0; i -= 1) {
+            const entry = undoEntries[i];
+            const shape = shapeMap.get(entry.shapeId);
+            if (!shape) continue;
+
+            if (!entry.sectionKey) {
+              if (entry.existed && entry.prevCell) {
+                shape.sheet.cells[entry.cellName] = structuredClone(entry.prevCell);
+              } else {
+                delete shape.sheet.cells[entry.cellName];
+              }
+              continue;
+            }
+
+            if (entry.createdSection) {
+              delete shape.sheet.sections.Character;
+              continue;
+            }
+
+            const charSec = shape.sheet.sections.Character;
+            if (!charSec || entry.rowArrayIdx === undefined) continue;
+
+            if (entry.createdRow) {
+              charSec.rows.splice(entry.rowArrayIdx, 1);
+            } else if (entry.existed && entry.prevCell) {
+              charSec.rows[entry.rowArrayIdx].cells[entry.cellName] = structuredClone(
+                entry.prevCell,
+              );
+            } else {
+              delete charSec.rows[entry.rowArrayIdx].cells[entry.cellName];
+            }
+          }
+
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+      };
+
+      runCmd(cmd, activePageId);
     },
 
     applyTheme: (themeId) => {

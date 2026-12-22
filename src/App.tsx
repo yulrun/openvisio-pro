@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { LayersDialog } from '@/components/Inspectors/LayersDialog';
+import { AutoSaveRecoveryBanner } from '@/components/Shell/AutoSaveRecoveryBanner';
 import { BackstageMenu } from '@/components/Shell/BackstageMenu';
 import { CanvasWorkspace } from '@/components/Shell/CanvasWorkspace';
 import { InspectorDock } from '@/components/Shell/InspectorDock';
@@ -12,11 +13,16 @@ import { StencilPane } from '@/components/Shell/StencilPane';
 import { TitleBar } from '@/components/Shell/TitleBar';
 import { VisioDialogs } from '@/components/Shell/VisioDialogs';
 import { MasterEditorBanner } from '@/components/Stencils/MasterEditorBanner';
-import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { findShapeChain } from '@/core/geometry/transforms';
 import { resolveShapeCell } from '@/core/shapesheet/inheritance';
 import { computeDynamicGrid, SCREEN_DPI } from '@/core/units/units';
 import { useEditorStore } from '@/store/useEditorStore';
+import {
+  deleteAutoSaveSnapshot,
+  getAutoSaveSnapshotKey,
+  saveAutoSaveSnapshot,
+} from '@/utils/autoSaveStorage';
+import { saveBytesWithPicker } from '@/utils/fileSystemAccess';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -24,19 +30,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
   if (target.isContentEditable) return true;
   return Boolean(target.closest('[contenteditable="true"]'));
-}
-
-function triggerSaveDownload(bytes: Uint8Array, fileName: string): void {
-  const copy = new Uint8Array(bytes);
-  const blob = new Blob([copy], { type: 'application/octet-stream' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function App() {
@@ -57,10 +50,19 @@ export function App() {
       void (async () => {
         try {
           const bytes = await state.saveDocumentBytes('vsdx');
-          const outName = formatAutoSaveFileName(state.doc.metadata.fileName, 'vsdx');
-          triggerSaveDownload(bytes, outName);
-          state.markDocumentSaved(true);
-          state.setStatusMessage(`Auto-saved "${outName}".`);
+          const snapshot = await saveAutoSaveSnapshot({
+            fileName: state.doc.metadata.fileName,
+            title: state.doc.metadata.title,
+            savedAt: new Date().toISOString(),
+            pageCount: state.doc.pages.length,
+            bytes,
+          });
+          if (snapshot) {
+            state.markDocumentSaved(true);
+            state.setStatusMessage(
+              `Auto-saved recovery snapshot for "${state.doc.metadata.fileName}".`,
+            );
+          }
         } catch (err) {
           state.setStatusMessage(
             `Auto-save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -129,14 +131,29 @@ export function App() {
         e.preventDefault();
         void (async () => {
           try {
+            const prevName = store.doc.metadata.fileName;
             const bytes = await store.saveDocumentBytes('vsdx');
             const outName =
-              store.doc.metadata.fileName.replace(
+              prevName.replace(
                 /\.(vsdx|vssx|vstx|vsdm|vssm|vstm|vsd|vss|vst)$/i,
                 '',
               ) + '.vsdx';
-            triggerSaveDownload(bytes, outName);
-            store.markDocumentSaved(false);
+            const result = await saveBytesWithPicker(bytes, outName, 'vsdx');
+            if (result.saved) {
+              if (result.fileName !== prevName) {
+                store.updateDocumentMetadata({ fileName: result.fileName });
+              }
+              store.markDocumentSaved(false);
+              const prevKey = getAutoSaveSnapshotKey(prevName);
+              const nextKey = getAutoSaveSnapshotKey(result.fileName);
+              await deleteAutoSaveSnapshot(prevKey);
+              if (nextKey !== prevKey) {
+                await deleteAutoSaveSnapshot(nextKey);
+              }
+              store.setStatusMessage(`Saved "${result.fileName}".`);
+            } else if (result.method === 'cancelled') {
+              store.setStatusMessage('Save cancelled.');
+            }
           } catch (err) {
             store.setStatusMessage(
               `Save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -346,6 +363,7 @@ export function App() {
       <div className="no-print flex h-screen w-screen flex-col overflow-hidden bg-[#F3F2F1]">
         <TitleBar />
         <Ribbon />
+        <AutoSaveRecoveryBanner />
 
         <div className="flex flex-1 overflow-hidden">
           {showStencilPane && <StencilPane />}

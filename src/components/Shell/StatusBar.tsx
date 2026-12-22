@@ -62,7 +62,8 @@ export function StatusBar() {
     if (!showInspectorPane) {
       toggleViewOption('showInspectorPane');
     }
-    setActiveInspectorTab('drawingExplorer');
+    setActiveInspectorTab('panExplorer');
+    window.dispatchEvent(new CustomEvent('openvisio:expand-explorer'));
   };
 
   return (
@@ -102,8 +103,8 @@ export function StatusBar() {
           <span
             title={
               lastAutoSavedAt
-                ? `Last auto-saved at ${new Date(lastAutoSavedAt).toLocaleTimeString()}`
-                : 'AutoSave is enabled'
+                ? `Last auto-saved to browser recovery storage (IndexedDB) at ${new Date(lastAutoSavedAt).toLocaleTimeString()}`
+                : 'AutoSave to browser recovery storage (IndexedDB) is enabled'
             }
             className="flex items-center gap-1 rounded bg-[#DFF6DD] px-1.5 py-0.5 text-[10px] font-medium text-[#107C10]"
           >
@@ -131,7 +132,7 @@ export function StatusBar() {
         <button
           type="button"
           onClick={openDiagnostics}
-          title="Open Loaded Files & Error Log in Drawing Explorer"
+          title="Open Loaded Files & Error Log in Pan & Explorer"
           className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
             errorCount > 0
               ? 'bg-[#FDE7E9] font-semibold text-[#A4262C] hover:bg-[#F9C6CB]'
