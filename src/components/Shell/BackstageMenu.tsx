@@ -21,6 +21,7 @@ import {
   Tags,
   Trash2,
 } from 'lucide-react';
+import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import {
   exportDocumentToPdf,
   exportPageToPngDataUrl,
@@ -122,6 +123,12 @@ export function BackstageMenu() {
   const newDocument = useEditorStore((s) => s.newDocument);
   const openFileBytes = useEditorStore((s) => s.openFileBytes);
   const saveDocumentBytes = useEditorStore((s) => s.saveDocumentBytes);
+  const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
+  const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
+  const lastAutoSavedAt = useEditorStore((s) => s.lastAutoSavedAt);
+  const setAutoSaveEnabled = useEditorStore((s) => s.setAutoSaveEnabled);
+  const setAutoSaveIntervalMinutes = useEditorStore((s) => s.setAutoSaveIntervalMinutes);
+  const markDocumentSaved = useEditorStore((s) => s.markDocumentSaved);
   const updateDocumentMetadata = useEditorStore((s) => s.updateDocumentMetadata);
   const fileLoadLog = useEditorStore((s) => s.fileLoadLog);
   const activityLog = useEditorStore((s) => s.activityLog);
@@ -262,9 +269,26 @@ export function BackstageMenu() {
       const bytes = await saveDocumentBytes(saveFormat);
       const copy = new Uint8Array(bytes);
       triggerBlobDownload(copy, replaceExtension(saveFileName, saveFormat), 'application/octet-stream');
+      markDocumentSaved(false);
       setShowBackstage(false);
     } catch (err) {
       setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleAutoSaveNow = async () => {
+    const outName = formatAutoSaveFileName(saveFileName || doc.metadata.fileName, 'vsdx');
+    setBusyLabel(`Auto-saving ${outName}...`);
+    try {
+      const bytes = await saveDocumentBytes('vsdx');
+      const copy = new Uint8Array(bytes);
+      triggerBlobDownload(copy, outName, 'application/octet-stream');
+      markDocumentSaved(true);
+      setStatusMessage(`Auto-saved "${outName}".`);
+    } catch (err) {
+      setStatusMessage(`Auto-save failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusyLabel(null);
     }
@@ -596,6 +620,82 @@ export function BackstageMenu() {
                   >
                     <Save className="h-3.5 w-3.5" />
                     Save &amp; Download
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-[#201F1E]">Auto-Save</h2>
+                    <p className="text-[11px] text-[#605E5C]">
+                      Periodically downloads a backup copy when there are unsaved changes.
+                    </p>
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[#323130]">
+                    <input
+                      type="checkbox"
+                      checked={autoSaveEnabled}
+                      onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#2B579A]"
+                    />
+                    Enable periodic auto-save
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="autosave-interval"
+                      className="block text-[11px] font-semibold text-[#323130]"
+                    >
+                      Interval
+                    </label>
+                    <select
+                      id="autosave-interval"
+                      value={String(autoSaveIntervalMinutes)}
+                      onChange={(e) => setAutoSaveIntervalMinutes(Number(e.target.value))}
+                      className="mt-1 w-full rounded border border-[#C8C6C4] bg-white px-2.5 py-1.5 text-[12px] text-[#201F1E] outline-none focus:border-[#2B579A]"
+                    >
+                      <option value="1">1 minute</option>
+                      <option value="2">2 minutes</option>
+                      <option value="5">5 minutes</option>
+                      <option value="10">10 minutes</option>
+                      <option value="15">15 minutes</option>
+                      <option value="30">30 minutes</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="autosave-filename-preview"
+                      className="block text-[11px] font-semibold text-[#323130]"
+                    >
+                      Auto-save file name preview
+                    </label>
+                    <input
+                      id="autosave-filename-preview"
+                      type="text"
+                      readOnly
+                      value={formatAutoSaveFileName(saveFileName || doc.metadata.fileName, 'vsdx')}
+                      className="mt-1 w-full rounded border border-[#D2D0CE] bg-[#F3F2F1] px-2.5 py-1.5 font-mono text-[11px] text-[#323130] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="text-[11px] text-[#605E5C]">
+                    {lastAutoSavedAt
+                      ? `Last auto-saved: ${new Date(lastAutoSavedAt).toLocaleTimeString()}`
+                      : 'Not auto-saved yet in this session.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoSaveNow()}
+                    className="flex items-center gap-1.5 rounded border border-[#2B579A]/40 bg-white px-3 py-1 text-[11px] font-semibold text-[#2B579A] hover:bg-[#E1ECFA]"
+                  >
+                    <Save className="h-3 w-3" />
+                    Save AutoSave Now
                   </button>
                 </div>
               </div>

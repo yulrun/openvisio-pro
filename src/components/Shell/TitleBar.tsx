@@ -8,6 +8,7 @@ import {
   Search,
   Undo2,
 } from 'lucide-react';
+import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import { useEditorStore } from '@/store/useEditorStore';
 
@@ -46,6 +47,10 @@ export function TitleBar() {
   const redo = useEditorStore((s) => s.redo);
 
   const saveDocumentBytes = useEditorStore((s) => s.saveDocumentBytes);
+  const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
+  const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
+  const setAutoSaveEnabled = useEditorStore((s) => s.setAutoSaveEnabled);
+  const markDocumentSaved = useEditorStore((s) => s.markDocumentSaved);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
   const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
@@ -69,6 +74,7 @@ export function TitleBar() {
       const copy = new Uint8Array(bytes);
       const outName = fileName.replace(/\.(vsdx|vssx|vstx|vsdm|vssm|vstm|vsd|vss|vst)$/i, '') + '.vsdx';
       triggerDownload(copy, outName, 'application/octet-stream');
+      markDocumentSaved(false);
     } catch (err) {
       setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -296,6 +302,34 @@ export function TitleBar() {
           className="rounded p-1 hover:bg-white/15"
         >
           <Save className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoSaveEnabled}
+          onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
+          title={`AutoSave (every ${autoSaveIntervalMinutes} min) → ${formatAutoSaveFileName(fileName, 'vsdx')}`}
+          className={`ml-0.5 flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+            autoSaveEnabled
+              ? 'bg-white/25 text-white ring-1 ring-white/40'
+              : 'bg-white/10 text-white/80 hover:bg-white/20'
+          }`}
+        >
+          <span>AutoSave</span>
+          <span
+            className={`relative inline-flex h-3 w-5 items-center rounded-full transition-colors ${
+              autoSaveEnabled ? 'bg-[#107C10]' : 'bg-white/30'
+            }`}
+          >
+            <span
+              className={`inline-block h-2 w-2 rounded-full bg-white shadow transition-transform ${
+                autoSaveEnabled ? 'translate-x-2.5' : 'translate-x-0.5'
+              }`}
+            />
+          </span>
+          <span className="w-[15px] text-left text-[9px] font-semibold">
+            {autoSaveEnabled ? 'On' : 'Off'}
+          </span>
         </button>
         <button
           type="button"

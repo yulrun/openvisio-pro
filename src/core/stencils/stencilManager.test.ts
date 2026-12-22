@@ -11,7 +11,7 @@ import {
 describe('Stencil Manager', () => {
   it('loads built-in stencils and searches across masters', () => {
     const stencils = getDefaultStencils();
-    expect(stencils.length).toBe(3);
+    expect(stencils.length).toBe(4);
 
     const calloutHits = searchStencils(stencils, 'brace');
     expect(calloutHits.length).toBeGreaterThanOrEqual(2);

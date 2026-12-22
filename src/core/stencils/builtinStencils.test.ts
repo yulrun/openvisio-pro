@@ -4,9 +4,9 @@ import { buildShapePaths } from '@/core/geometry/pathBuilder';
 import { createBuiltinStencils } from './builtinStencils';
 
 describe('createBuiltinStencils', () => {
-  it('returns the 3 expected built-in Visio Pro stencils with exact file names and master counts', () => {
+  it('returns the 4 expected built-in Visio Pro stencils with exact file names and master counts', () => {
     const stencils = createBuiltinStencils();
-    expect(stencils).toHaveLength(3);
+    expect(stencils).toHaveLength(4);
 
     const summary = stencils.map((s) => ({
       id: s.id,
@@ -17,6 +17,7 @@ describe('createBuiltinStencils', () => {
     }));
 
     expect(summary).toEqual([
+      { id: 'builtin-sheet-basics', title: 'Sheet Basics', fileName: 'Sheet Basics.vssx', count: 2, readOnly: true },
       { id: 'builtin-connectors', title: 'Connectors', fileName: 'CONNEC_U.vssx', count: 6, readOnly: true },
       { id: 'builtin-callouts', title: 'Callouts', fileName: 'CALLOU_U.vssx', count: 9, readOnly: true },
       {
@@ -45,13 +46,14 @@ describe('createBuiltinStencils', () => {
       }
     }
 
-    expect(seenIds.size).toBe(23);
+    expect(seenIds.size).toBe(25);
   });
 
   it('includes valid parametric Geometry:0, sensible dimensions, SVG iconDataUrl, and starter Shape Data on every master', () => {
     const stencils = createBuiltinStencils();
 
     for (const stencil of stencils) {
+      const isSheetBasics = stencil.id === 'builtin-sheet-basics';
       for (const master of stencil.masters) {
         expect(master.iconDataUrl).toMatch(/^data:image\/svg\+xml;utf8,/);
         const decodedSvg = decodeURIComponent(
@@ -67,6 +69,12 @@ describe('createBuiltinStencils', () => {
         const height = shape.sheet.cells.Height?.numericValue ?? 0;
         expect(width).toBeGreaterThan(0);
         expect(height).toBeGreaterThanOrEqual(0);
+
+        if (isSheetBasics) {
+          expect(shape.sheet.cells.PinX?.formula).toMatch(/GUARD\(ThePage!/i);
+          expect(shape.sheet.cells.PinY?.formula).toMatch(/GUARD\(ThePage!/i);
+          continue;
+        }
 
         expect(shape.sheet.cells.LineColor?.value).toBeTruthy();
         expect(shape.sheet.cells.FillForegnd?.value).toBeTruthy();
@@ -152,6 +160,7 @@ describe('createBuiltinStencils', () => {
     const stencils = createBuiltinStencils();
 
     for (const stencil of stencils) {
+      if (stencil.id === 'builtin-sheet-basics') continue;
       const isConnectorsStencil = stencil.fileName === 'CONNEC_U.vssx';
       const isDimensionStencil = stencil.fileName === 'DIMENG_U.vssx';
       for (const master of stencil.masters) {
@@ -212,7 +221,9 @@ describe('createBuiltinStencils', () => {
   it('returns fresh independent instances on repeated calls', () => {
     const a = createBuiltinStencils();
     const b = createBuiltinStencils();
-    a[0].masters[0].shapes[0].sheet.cells.LineColor.value = '#FF0000';
-    expect(b[0].masters[0].shapes[0].sheet.cells.LineColor.value).not.toBe('#FF0000');
+    const aConn = a.find((s) => s.id === 'builtin-connectors')!;
+    const bConn = b.find((s) => s.id === 'builtin-connectors')!;
+    aConn.masters[0].shapes[0].sheet.cells.LineColor.value = '#FF0000';
+    expect(bConn.masters[0].shapes[0].sheet.cells.LineColor.value).not.toBe('#FF0000');
   });
 });

@@ -8,6 +8,7 @@
 
 import { createCell, createShape } from '@/core/document/factory';
 import type { DimensionKind } from '@/core/document/dimensions';
+import { createSheetInfoMaster, createSheetTitleMaster } from '@/core/stencils/sheetBasicsMasters';
 import type { VCell, VMaster, VRow, VSection, VShape, VStencil } from '@/types/visio';
 
 const PT_TO_IN = 1 / 72;
@@ -1325,13 +1326,21 @@ function createDimensioningStencil(): VStencil {
 }
 
 /**
- * Return the 3 built-in Visio Pro starter stencils:
- * 1. Connectors (`CONNEC_U.vssx`)
- * 2. Callouts (`CALLOU_U.vssx`)
- * 3. Dimensioning - Engineering & Architectural (`DIMENG_U.vssx`)
+ * Return the built-in Visio Pro starter stencils:
+ * 1. Sheet Basics (`Sheet Basics.vssx`)
+ * 2. Connectors (`CONNEC_U.vssx`)
+ * 3. Callouts (`CALLOU_U.vssx`)
+ * 4. Dimensioning - Engineering & Architectural (`DIMENG_U.vssx`)
  */
 export function createBuiltinStencils(): VStencil[] {
   return [
+    {
+      id: 'builtin-sheet-basics',
+      title: 'Sheet Basics',
+      fileName: 'Sheet Basics.vssx',
+      readOnly: true,
+      masters: [createSheetTitleMaster(), createSheetInfoMaster()],
+    },
     createConnectorsStencil(),
     createCalloutsStencil(),
     createDimensioningStencil(),

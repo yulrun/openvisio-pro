@@ -197,6 +197,7 @@ export type RibbonTabId =
   | 'developer';
 
 export type InspectorTabId =
+  | 'details'
   | 'shapeData'
   | 'sizePosition'
   | 'formatShape'

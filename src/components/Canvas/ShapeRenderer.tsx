@@ -1525,10 +1525,46 @@ function applyTextCase(text: string, textCase: number): string {
   return text;
 }
 
-function estimateSpanWidthPx(text: string, fontSizePx: number, bold: boolean): number {
-  const normalFactor = 0.48;
-  const boldFactor = 0.54;
-  const spaceFactor = 0.24;
+let _textMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function getTextMeasureCtx(): CanvasRenderingContext2D | null {
+  if (_textMeasureCtx !== undefined) return _textMeasureCtx;
+  if (typeof document === 'undefined') {
+    _textMeasureCtx = null;
+    return null;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    _textMeasureCtx = canvas.getContext('2d');
+  } catch {
+    _textMeasureCtx = null;
+  }
+  return _textMeasureCtx;
+}
+
+function estimateSpanWidthPx(
+  text: string,
+  fontSizePx: number,
+  bold: boolean,
+  fontFamily?: string,
+  italic?: boolean,
+): number {
+  if (text.length === 0) return 0;
+  const ctx = getTextMeasureCtx();
+  if (ctx) {
+    const family =
+      fontFamily && fontFamily.trim()
+        ? fontFamily
+        : 'Calibri, "Segoe UI", Arial, sans-serif';
+    ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${fontSizePx}px ${family}`;
+    const measured = ctx.measureText(text).width;
+    if (Number.isFinite(measured) && measured > 0) {
+      return measured;
+    }
+  }
+  const normalFactor = 0.56;
+  const boldFactor = 0.62;
+  const spaceFactor = 0.28;
   const factor = bold ? boldFactor : normalFactor;
   let w = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -1537,10 +1573,25 @@ function estimateSpanWidthPx(text: string, fontSizePx: number, bold: boolean): n
       w += fontSizePx * spaceFactor;
     } else if (ch === '\t') {
       w += fontSizePx * spaceFactor * 4;
-    } else if (ch === 'i' || ch === 'l' || ch === 'I' || ch === '.' || ch === ',' || ch === ':' || ch === ';') {
+    } else if (
+      ch === 'i' ||
+      ch === 'l' ||
+      ch === 'I' ||
+      ch === '.' ||
+      ch === ',' ||
+      ch === ':' ||
+      ch === ';' ||
+      ch === '!' ||
+      ch === '|' ||
+      ch === 'j' ||
+      ch === 'f' ||
+      ch === 't'
+    ) {
       w += fontSizePx * (factor * 0.55);
     } else if (ch === 'm' || ch === 'M' || ch === 'w' || ch === 'W') {
       w += fontSizePx * (factor * 1.45);
+    } else if (ch >= 'A' && ch <= 'Z') {
+      w += fontSizePx * (factor * 1.14);
     } else {
       w += fontSizePx * factor;
     }
@@ -1805,7 +1856,15 @@ function layoutShapeTextRuns(
         }
       }
       const lineWidthPx = merged.reduce(
-        (sum, sp) => sum + estimateSpanWidthPx(sp.text, sp.style.fontSizePx, sp.style.bold),
+        (sum, sp) =>
+          sum +
+          estimateSpanWidthPx(
+            sp.text,
+            sp.style.fontSizePx,
+            sp.style.bold,
+            sp.style.fontFamily,
+            sp.style.italic,
+          ),
         0,
       );
       const maxFontSizePx = merged.reduce(
@@ -1874,7 +1933,13 @@ function layoutShapeTextRuns(
         // Tokenize preserving exact runs of whitespace (NEVER collapse multiple spaces)
         const tokens = span.text.match(/(\s+|\S+)/g) ?? [];
         for (const token of tokens) {
-          const tokenW = estimateSpanWidthPx(token, span.style.fontSizePx, span.style.bold);
+          const tokenW = estimateSpanWidthPx(
+            token,
+            span.style.fontSizePx,
+            span.style.bold,
+            span.style.fontFamily,
+            span.style.italic,
+          );
           const isSpace = /^\s+$/.test(token);
 
           // Skip leading whitespace on wrapped continuation lines only
@@ -1893,6 +1958,35 @@ function layoutShapeTextRuns(
             if (isSpace) {
               continue;
             }
+          }
+
+          if (!isSpace && tokenW > availW) {
+            const chars = Array.from(token);
+            let chunk = '';
+            let chunkW = 0;
+            for (const ch of chars) {
+              const chW = estimateSpanWidthPx(
+                ch,
+                span.style.fontSizePx,
+                span.style.bold,
+                span.style.fontFamily,
+                span.style.italic,
+              );
+              if (chunk.length > 0 && chunkW + chW > availW) {
+                pushVisualLine([{ text: chunk, style: span.style }]);
+                hasWrappedInPara = true;
+                chunk = ch;
+                chunkW = chW;
+              } else {
+                chunk += ch;
+                chunkW += chW;
+              }
+            }
+            if (chunk.length > 0) {
+              currentSpans.push({ text: chunk, style: span.style });
+              currentW += chunkW;
+            }
+            continue;
           }
 
           currentSpans.push({ text: token, style: span.style });
@@ -2285,7 +2379,7 @@ function ShapeRendererImpl({
             key={dimBeginMarkerId}
             id={dimBeginMarkerId}
             viewBox="0 0 10 10"
-            refX="1"
+            refX="10"
             refY="5"
             markerWidth="7"
             markerHeight="7"
@@ -2297,7 +2391,7 @@ function ShapeRendererImpl({
             key={dimEndMarkerId}
             id={dimEndMarkerId}
             viewBox="0 0 10 10"
-            refX="9"
+            refX="10"
             refY="5"
             markerWidth="7"
             markerHeight="7"
@@ -2543,7 +2637,7 @@ function ShapeRendererImpl({
             key={beginMarkerId}
             id={beginMarkerId}
             viewBox="0 0 10 10"
-            refX="2"
+            refX={beginArrow >= 10 && beginArrow <= 13 ? 5 : 9}
             refY="5"
             markerWidth="7"
             markerHeight="7"
@@ -2559,7 +2653,7 @@ function ShapeRendererImpl({
             key={endMarkerId}
             id={endMarkerId}
             viewBox="0 0 10 10"
-            refX="8.5"
+            refX={endArrow >= 10 && endArrow <= 13 ? 5 : 10}
             refY="5"
             markerWidth="7"
             markerHeight="7"

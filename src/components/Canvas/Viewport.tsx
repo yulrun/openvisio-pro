@@ -541,6 +541,7 @@ export function Viewport() {
   const selectAllShapes = useEditorStore((s) => s.selectAllShapes);
   const clearSelection = useEditorStore((s) => s.clearSelection);
   const setEditingTextShapeId = useEditorStore((s) => s.setEditingTextShapeId);
+  const setActiveTextSelection = useEditorStore((s) => s.setActiveTextSelection);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
   const setActiveInspectorTab = useEditorStore((s) => s.setActiveInspectorTab);
   const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
@@ -562,6 +563,7 @@ export function Viewport() {
   const setSelectedTextBackground = useEditorStore((s) => s.setSelectedTextBackground);
   const updateShapeCell = useEditorStore((s) => s.updateShapeCell);
   const updateShapeText = useEditorStore((s) => s.updateShapeText);
+  const updateShapeRichText = useEditorStore((s) => s.updateShapeRichText);
   const addShape = useEditorStore((s) => s.addShape);
   const deleteSelectedShapes = useEditorStore((s) => s.deleteSelectedShapes);
   const duplicateSelectedShapes = useEditorStore((s) => s.duplicateSelectedShapes);
@@ -859,6 +861,7 @@ export function Viewport() {
           setGuidePreview(null);
           commitTransaction();
         } else if (editingTextShapeId !== null) {
+          setActiveTextSelection(null);
           setEditingTextShapeId(null);
         } else if (formatPainterStyle !== null) {
           cancelFormatPainter();
@@ -897,6 +900,7 @@ export function Viewport() {
     selectedGuideId,
     selectedShapeIds.length,
     setActiveTool,
+    setActiveTextSelection,
     setEditingTextShapeId,
   ]);
 
@@ -1908,8 +1912,17 @@ export function Viewport() {
     }
 
     // Exit inline text edit when clicking elsewhere
-    if (editingTextShapeId !== null && editingTextShapeId !== hitId) {
-      setEditingTextShapeId(null);
+    if (editingTextShapeId !== null) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[data-text-format-control="true"]')
+      ) {
+        return;
+      }
+      if (editingTextShapeId !== hitId) {
+        setActiveTextSelection(null);
+        setEditingTextShapeId(null);
+      }
     }
 
     setSelectedGuideId(null);
@@ -4036,11 +4049,22 @@ export function Viewport() {
                 shapeId={editingTextShapeId}
                 zoom={zoom}
                 connectorRoutes={connectorRoutes}
+                viewportWidthPx={widthPx}
+                viewportHeightPx={heightPx}
                 onCommit={(shapeId, text) => {
                   updateShapeText(shapeId, text);
+                  setActiveTextSelection(null);
                   setEditingTextShapeId(null);
                 }}
-                onCancel={() => setEditingTextShapeId(null)}
+                onCommitRuns={(shapeId, runs) => {
+                  updateShapeRichText(shapeId, runs);
+                  setActiveTextSelection(null);
+                  setEditingTextShapeId(null);
+                }}
+                onCancel={() => {
+                  setActiveTextSelection(null);
+                  setEditingTextShapeId(null);
+                }}
               />
             )}
           </div>

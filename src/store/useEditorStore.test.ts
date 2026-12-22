@@ -8,23 +8,29 @@ describe('useEditorStore', () => {
     useEditorStore.getState().newDocument('flowchart');
   });
 
-  it('starts on a blank canvas with 0 shapes and the 3 built-in stencils', () => {
+  it('starts on a Tabloid 11x17 Landscape sheet with Sheet Title, Sheet Info, and the 4 built-in stencils', () => {
     useEditorStore.getState().newDocument('blank');
     const blankState = useEditorStore.getState();
-    expect(blankState.doc.pages[0].shapes).toHaveLength(0);
+    const blankPage = blankState.doc.pages[0];
+    expect(blankPage.sheet.cells.PageWidth?.numericValue).toBeCloseTo(17, 4);
+    expect(blankPage.sheet.cells.PageHeight?.numericValue).toBeCloseTo(11, 4);
+    expect(blankPage.sheet.cells.PrintPageOrientation?.numericValue).toBe(2);
+    expect(blankPage.sheet.cells.PaperKind?.numericValue).toBe(4);
+    expect(blankPage.sheet.cells.DrawingResizeType?.numericValue).toBe(2);
+    expect(blankPage.shapes).toHaveLength(2);
     expect(blankState.selectedShapeIds).toHaveLength(0);
-    expect(blankState.stencils).toHaveLength(3);
+    expect(blankState.stencils).toHaveLength(4);
     const totalMasters = blankState.stencils.reduce((sum, st) => sum + st.masters.length, 0);
-    expect(totalMasters).toBe(23);
+    expect(totalMasters).toBe(25);
   });
 
   it('initializes flowchart template with evaluated shapes and built-in stencils', () => {
     const state = useEditorStore.getState();
     const page = state.doc.pages[0];
 
-    expect(state.stencils).toHaveLength(3);
+    expect(state.stencils).toHaveLength(4);
     const totalMasters = state.stencils.reduce((sum, st) => sum + st.masters.length, 0);
-    expect(totalMasters).toBe(23);
+    expect(totalMasters).toBe(25);
 
     // Start, Process Step 1, Decision + 2 glued connectors
     expect(page.shapes).toHaveLength(5);
@@ -207,21 +213,23 @@ describe('useEditorStore', () => {
   it('applies boolean operations on overlapping shapes in a single undo step', () => {
     const store = useEditorStore.getState();
     store.newDocument('blank');
+    const baseCount = useEditorStore.getState().doc.pages[0].shapes.length;
 
-    const rectA = createShape({ id: 1, name: 'RectA', pinX: 2, pinY: 2, width: 2, height: 2 });
-    const rectB = createShape({ id: 2, name: 'RectB', pinX: 3, pinY: 2, width: 2, height: 2 });
+    const rectA = createShape({ id: 100, name: 'RectA', pinX: 2, pinY: 2, width: 2, height: 2 });
+    const rectB = createShape({ id: 101, name: 'RectB', pinX: 3, pinY: 2, width: 2, height: 2 });
     store.addShape(rectA);
     store.addShape(rectB);
-    store.selectShapes([1, 2]);
+    store.selectShapes([100, 101]);
 
     store.applyBooleanOp('union');
     let page = useEditorStore.getState().doc.pages[0];
-    expect(page.shapes).toHaveLength(1);
-    expect(page.shapes[0].sheet.cells.Width?.numericValue).toBeCloseTo(3, 2);
+    expect(page.shapes).toHaveLength(baseCount + 1);
+    const unionShape = page.shapes.find((s) => s.id === useEditorStore.getState().selectedShapeIds[0])!;
+    expect(unionShape.sheet.cells.Width?.numericValue).toBeCloseTo(3, 2);
 
     store.undo();
     page = useEditorStore.getState().doc.pages[0];
-    expect(page.shapes).toHaveLength(2);
+    expect(page.shapes).toHaveLength(baseCount + 2);
   });
 
   it('imports Shape Data from CSV and links values undoably', () => {
@@ -278,7 +286,7 @@ describe('useEditorStore', () => {
     const store = useEditorStore.getState();
 
     store.newDocument('blank');
-    expect(useEditorStore.getState().doc.pages[0].shapes).toHaveLength(0);
+    expect(useEditorStore.getState().doc.pages[0].shapes).toHaveLength(2);
 
     store.newDocument('flowchart');
     expect(useEditorStore.getState().doc.pages[0].shapes.length).toBeGreaterThanOrEqual(5);
@@ -300,7 +308,7 @@ describe('useEditorStore', () => {
     expect(bytes.byteLength).toBeGreaterThan(0);
 
     store.newDocument('blank');
-    expect(useEditorStore.getState().doc.pages[0].shapes).toHaveLength(0);
+    expect(useEditorStore.getState().doc.pages[0].shapes).toHaveLength(2);
 
     await store.openFileBytes(bytes, 'RoundTrip.vsdx');
     const reopened = useEditorStore.getState();
@@ -565,7 +573,7 @@ describe('useEditorStore', () => {
     const store = useEditorStore.getState();
     store.newDocument('blank');
 
-    const rect = createShape({ id: 1, name: 'Box', pinX: 3, pinY: 5, width: 2, height: 1 });
+    const rect = createShape({ id: 200, name: 'Box', pinX: 3, pinY: 5, width: 2, height: 1 });
     store.addShape(rect);
 
     const dimStencil = useEditorStore.getState().stencils.find((s) => s.id === 'builtin-dimensioning')!;

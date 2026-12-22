@@ -1005,8 +1005,8 @@ function applyPdfTextCase(text: string, textCase: number): string {
 }
 
 function estimatePdfSpanWidthPx(text: string, fontSizePx: number, bold: boolean): number {
-  const factor = bold ? 0.54 : 0.48;
-  const spaceFactor = 0.24;
+  const factor = bold ? 0.62 : 0.56;
+  const spaceFactor = 0.28;
   let w = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
@@ -1014,10 +1014,25 @@ function estimatePdfSpanWidthPx(text: string, fontSizePx: number, bold: boolean)
       w += fontSizePx * spaceFactor;
     } else if (ch === '\t') {
       w += fontSizePx * spaceFactor * 4;
-    } else if (ch === 'i' || ch === 'l' || ch === 'I' || ch === '.' || ch === ',' || ch === ':' || ch === ';') {
+    } else if (
+      ch === 'i' ||
+      ch === 'l' ||
+      ch === 'I' ||
+      ch === '.' ||
+      ch === ',' ||
+      ch === ':' ||
+      ch === ';' ||
+      ch === '!' ||
+      ch === '|' ||
+      ch === 'j' ||
+      ch === 'f' ||
+      ch === 't'
+    ) {
       w += fontSizePx * (factor * 0.55);
     } else if (ch === 'm' || ch === 'M' || ch === 'w' || ch === 'W') {
       w += fontSizePx * (factor * 1.45);
+    } else if (ch >= 'A' && ch <= 'Z') {
+      w += fontSizePx * (factor * 1.14);
     } else {
       w += fontSizePx * factor;
     }
@@ -1272,6 +1287,37 @@ export function buildShapeTextLayout(
             if (isSpace) {
               continue;
             }
+          }
+
+          if (!isSpace && tokenW > availW) {
+            if (currentSpans.length > 0) {
+              const flushed = trimTrailingWhitespaceSpans(currentSpans);
+              if (flushed.length > 0) {
+                pushLine(flushed);
+              }
+              currentSpans = [];
+              currentW = 0;
+              hasWrappedInPara = true;
+            }
+            let chunk = '';
+            let chunkW = 0;
+            for (const ch of Array.from(token)) {
+              const chW = estimatePdfSpanWidthPx(ch, span.style.fontSizePx, span.style.bold);
+              if (chunk.length > 0 && chunkW + chW > availW) {
+                pushLine([{ text: chunk, style: span.style }]);
+                hasWrappedInPara = true;
+                chunk = ch;
+                chunkW = chW;
+              } else {
+                chunk += ch;
+                chunkW += chW;
+              }
+            }
+            if (chunk.length > 0) {
+              currentSpans.push({ text: chunk, style: span.style });
+              currentW = chunkW;
+            }
+            continue;
           }
 
           currentSpans.push({ text: token, style: span.style });

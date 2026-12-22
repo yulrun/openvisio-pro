@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
-import { Database, FolderTree, Map, Paintbrush, Ruler } from 'lucide-react';
+import { Database, FileText, FolderTree, Map, Paintbrush, Ruler } from 'lucide-react';
+import { DetailsPane } from '@/components/Inspectors/DetailsPane';
 import { DrawingExplorerPane } from '@/components/Inspectors/DrawingExplorerPane';
 import { FormatShapePane } from '@/components/Inspectors/FormatShapePane';
 import { PanZoomPane } from '@/components/Inspectors/PanZoomPane';
@@ -15,6 +16,7 @@ interface InspectorTabMeta {
 }
 
 const INSPECTOR_TABS: readonly InspectorTabMeta[] = [
+  { id: 'details', label: 'Details', icon: FileText },
   { id: 'shapeData', label: 'Shape Data', icon: Database },
   { id: 'sizePosition', label: 'Size & Pos', icon: Ruler },
   { id: 'formatShape', label: 'Format', icon: Paintbrush },
@@ -27,7 +29,7 @@ export function InspectorDock() {
   const setActiveTab = useEditorStore((s) => s.setActiveInspectorTab);
 
   return (
-    <aside className="no-print flex w-[280px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8]">
+    <aside className="no-print flex w-[312px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8]">
       <div
         role="tablist"
         aria-label="Inspector Panes"
@@ -43,7 +45,7 @@ export function InspectorDock() {
               aria-selected={active}
               title={label}
               onClick={() => setActiveTab(id)}
-              className={`flex flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-0.5 py-1.5 text-[9.5px] font-medium leading-tight transition-colors ${
+              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-0.5 py-1.5 text-[9px] font-medium leading-tight whitespace-nowrap transition-colors ${
                 active
                   ? 'border-[#2B579A] bg-white text-[#2B579A]'
                   : 'border-transparent text-[#605E5C] hover:bg-[#EDEBE9] hover:text-[#201F1E]'
@@ -57,6 +59,7 @@ export function InspectorDock() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">
+        {activeTab === 'details' && <DetailsPane />}
         {activeTab === 'shapeData' && <ShapeDataPane />}
         {activeTab === 'sizePosition' && <SizePositionPane />}
         {activeTab === 'formatShape' && <FormatShapePane />}

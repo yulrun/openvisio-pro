@@ -3,6 +3,7 @@ import { Lock, Magnet, Ruler, X } from 'lucide-react';
 import {
   computePrintTiles,
   PAPER_SIZES,
+  resolvePaperKindForSize,
   type PaperSizeId,
 } from '@/core/formats/print/tiling';
 import { useEditorStore } from '@/store/useEditorStore';
@@ -23,19 +24,10 @@ const DRAWING_SCALE_PRESETS: Array<{
   { id: '1:100', label: '1:100 (Campus)', pageScale: 1, drawingScale: 100, drawingUnit: 'in' },
 ];
 
-const PAPER_KIND_BY_ID: Record<PaperSizeId, number> = {
-  letter: 1,
-  tabloid: 3,
-  legal: 5,
-  a3: 8,
-  a4: 9,
-  archD: 25,
-  archE: 26,
-};
-
 const PAPER_ID_BY_KIND: Record<number, PaperSizeId> = {
   1: 'letter',
   3: 'tabloid',
+  4: 'tabloid',
   5: 'legal',
   8: 'a3',
   9: 'a4',
@@ -112,18 +104,23 @@ export function PageSetupDialog() {
   const [fitAcross, setFitAcross] = useState('1');
   const [fitDown, setFitDown] = useState('1');
   const [backPageId, setBackPageId] = useState<string>('');
+  const [autoSize, setAutoSize] = useState(false);
 
   useEffect(() => {
     if (!open || !page) return;
     const cells = page.sheet.cells;
     const w = readNum(cells.PageWidth?.numericValue, cells.PageWidth?.value, 8.5);
     const h = readNum(cells.PageHeight?.numericValue, cells.PageHeight?.value, 11);
-    const orientVal = Math.round(
-      readNum(cells.PrintPageOrientation?.numericValue, cells.PrintPageOrientation?.value, w > h ? 2 : 1),
-    );
     const kindVal = Math.round(readNum(cells.PaperKind?.numericValue, cells.PaperKind?.value, 1));
+    const orientVal = Math.round(
+      readNum(
+        cells.PrintPageOrientation?.numericValue,
+        cells.PrintPageOrientation?.value,
+        kindVal === 4 || w > h ? 2 : 1,
+      ),
+    );
     setPaperSize(PAPER_ID_BY_KIND[kindVal] ?? 'letter');
-    setOrientation(orientVal === 2 ? 'landscape' : 'portrait');
+    setOrientation(kindVal === 4 || orientVal === 2 ? 'landscape' : 'portrait');
     setPageW(String(Number(w.toFixed(3))));
     setPageH(String(Number(h.toFixed(3))));
 
@@ -143,6 +140,7 @@ export function PageSetupDialog() {
     setFitAcross(String(Math.max(1, Math.round(readNum(cells.PrintPagesAcross?.numericValue, cells.PrintPagesAcross?.value, 1)))));
     setFitDown(String(Math.max(1, Math.round(readNum(cells.PrintPagesDown?.numericValue, cells.PrintPagesDown?.value, 1)))));
     setBackPageId(page.backPageId !== undefined ? String(page.backPageId) : '');
+    setAutoSize(readNum(cells.DrawingResizeType?.numericValue, cells.DrawingResizeType?.value, 2) === 1);
   }, [open, page]);
 
   useEffect(() => {
@@ -204,10 +202,14 @@ export function PageSetupDialog() {
 
   const handleApply = () => {
     const preset = DRAWING_SCALE_PRESETS.find((p) => p.id === scalePreset) ?? DRAWING_SCALE_PRESETS[0];
+    const paperKind = resolvePaperKindForSize(paperSize, orientation);
+    const resizeTypeVal = autoSize ? '1' : '2';
     updatePageCell(page.id, 'PageWidth', String(parsedW), `${parsedW} in`);
     updatePageCell(page.id, 'PageHeight', String(parsedH), `${parsedH} in`);
-    updatePageCell(page.id, 'PaperKind', String(PAPER_KIND_BY_ID[paperSize]), String(PAPER_KIND_BY_ID[paperSize]));
+    updatePageCell(page.id, 'PaperKind', String(paperKind), String(paperKind));
     updatePageCell(page.id, 'PrintPageOrientation', orientation === 'landscape' ? '2' : '1', orientation === 'landscape' ? '2' : '1');
+    updatePageCell(page.id, 'DrawingSizeType', '2', '2');
+    updatePageCell(page.id, 'DrawingResizeType', resizeTypeVal, resizeTypeVal);
     updatePageCell(page.id, 'PageScale', String(preset.pageScale), `${preset.pageScale} in`);
     updatePageCell(page.id, 'DrawingScale', String(preset.drawingScale), `${preset.drawingScale} ${preset.drawingUnit}`);
     updatePageCell(page.id, 'PageLeftMargin', String(Math.max(0, Number(marginL) || 0)), `${Math.max(0, Number(marginL) || 0)} in`);
@@ -301,6 +303,13 @@ export function PageSetupDialog() {
             ))}
           </select>
         </div>
+
+        {/* Auto-Size */}
+        <CheckRow
+          label="Auto-Size (automatically expand page when shapes approach edges)"
+          checked={autoSize}
+          onChange={setAutoSize}
+        />
 
         {/* Margins */}
         <fieldset className="rounded border border-[#D2D0CE] px-3 py-2">

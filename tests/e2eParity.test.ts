@@ -202,7 +202,7 @@ describe('OpenVisio Pro — End-to-End 1:1 Parity Suite (T10.3)', () => {
 
     // 2. Instantiate built-in Callouts & Connectors masters
     const stencils = getDefaultStencils();
-    expect(stencils).toHaveLength(3);
+    expect(stencils).toHaveLength(4);
     const processMaster = stencils.flatMap((s) => s.masters).find((m) => m.name === 'Rectangular Callout')!;
     const routerMaster = stencils.flatMap((s) => s.masters).find((m) => m.name === 'Speech Bubble Callout')!;
     expect(processMaster).toBeDefined();

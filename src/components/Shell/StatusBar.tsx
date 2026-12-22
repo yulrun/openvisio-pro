@@ -27,6 +27,9 @@ export function StatusBar() {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const diagnostics = useEditorStore((s) => s.diagnostics);
   const activityLog = useEditorStore((s) => s.activityLog);
+  const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
+  const lastAutoSavedAt = useEditorStore((s) => s.lastAutoSavedAt);
+  const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
   const showShapeSheet = useEditorStore((s) => s.showShapeSheet);
@@ -93,8 +96,38 @@ export function StatusBar() {
         )}
       </div>
 
-      {/* Right: Diagnostics + ShapeSheet + Zoom */}
+      {/* Right: AutoSave + Diagnostics + ShapeSheet + Zoom */}
       <div className="flex shrink-0 items-center gap-2.5">
+        {autoSaveEnabled ? (
+          <span
+            title={
+              lastAutoSavedAt
+                ? `Last auto-saved at ${new Date(lastAutoSavedAt).toLocaleTimeString()}`
+                : 'AutoSave is enabled'
+            }
+            className="flex items-center gap-1 rounded bg-[#DFF6DD] px-1.5 py-0.5 text-[10px] font-medium text-[#107C10]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[#107C10]" />
+            <span>
+              {lastAutoSavedAt
+                ? `AutoSave: ${new Date(lastAutoSavedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  })}`
+                : 'AutoSave On'}
+            </span>
+          </span>
+        ) : hasUnsavedChanges ? (
+          <span
+            title="Document has unsaved changes"
+            className="flex items-center gap-1 px-1 py-0.5 text-[10px] font-medium text-[#92400E]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+            <span>Unsaved</span>
+          </span>
+        ) : null}
+
         <button
           type="button"
           onClick={openDiagnostics}

@@ -82,18 +82,27 @@ import {
   getNextShapeId,
   VISIO_STANDARD_COLORS,
 } from '@/core/document/factory';
-import { PAPER_SIZES, type PaperSizeId } from '@/core/formats/print/tiling';
+import {
+  PAPER_SIZES,
+  resolvePaperKindForSize,
+  type PaperSizeId,
+} from '@/core/formats/print/tiling';
 import type { RouteStyle } from '@/core/routing/connectorRouter';
-import { resolveShapeCell } from '@/core/shapesheet/inheritance';
+import {
+  resolveEffectiveSections,
+  resolveShapeCell,
+} from '@/core/shapesheet/inheritance';
+import { getCharStyleSummaryAtRange } from '@/core/shapesheet/richText';
 import {
   THEME_PRESETS,
   useEditorStore,
   type AlignMode,
+  type BatchShapeCellPatch,
   type DistributeMode,
   type TextDirectionMode,
   type ThemePresetId,
 } from '@/store/useEditorStore';
-import type { ActiveTool, RibbonTabId, VRow, VShape } from '@/types/visio';
+import type { ActiveTool, RibbonTabId, VDocument, VRow, VShape } from '@/types/visio';
 
 const PT_TO_IN = 1 / 72;
 
@@ -249,16 +258,6 @@ const DRAW_SHAPE_TOOLS: ReadonlyArray<{
 
 const PAPER_PRESET_IDS: readonly PaperSizeId[] = ['letter', 'legal', 'tabloid', 'a4', 'a3', 'archD'];
 
-const PAPER_KIND_MAP: Record<PaperSizeId, number> = {
-  letter: 1,
-  tabloid: 3,
-  legal: 5,
-  a3: 8,
-  a4: 9,
-  archD: 25,
-  archE: 26,
-};
-
 const CONNECTOR_STYLES: ReadonlyArray<{ id: RouteStyle; label: string }> = [
   { id: 'orthogonal', label: 'Orthogonal' },
   { id: 'straight', label: 'Straight' },
@@ -324,6 +323,46 @@ function isDrawShapeTool(tool: ActiveTool): boolean {
   );
 }
 
+function shapeHasVisibleLine(doc: VDocument, shape: VShape): boolean {
+  const resolvedLinePattern = resolveShapeCell(doc, shape, 'LinePattern');
+  const linePattern = parseNumericCell(
+    resolvedLinePattern?.cell.value,
+    resolvedLinePattern?.cell.numericValue,
+    1,
+  );
+  if (Math.round(linePattern) === 0) return false;
+
+  const resolvedLineWeight = resolveShapeCell(doc, shape, 'LineWeight');
+  const lineWeight = parseNumericCell(
+    resolvedLineWeight?.cell.value,
+    resolvedLineWeight?.cell.numericValue,
+    0.75 * PT_TO_IN,
+  );
+  if (lineWeight <= 0) return false;
+
+  const effectiveSections = resolveEffectiveSections(doc, shape);
+  const geomSections = Object.entries(effectiveSections)
+    .filter(
+      ([key, entry]) =>
+        key === 'Geometry' ||
+        key.startsWith('Geometry:') ||
+        entry.section.name === 'Geometry',
+    )
+    .map(([, entry]) => entry.section);
+  if (geomSections.length > 0) {
+    const allNoLine = geomSections.every((sec) => {
+      const noLineCell = sec.cells.NoLine;
+      if (!noLineCell) return false;
+      const val = noLineCell.numericValue ?? Number(noLineCell.value);
+      if (Number.isFinite(val)) return val !== 0;
+      return noLineCell.value.trim().toLowerCase() === 'true';
+    });
+    if (allNoLine) return false;
+  }
+
+  return true;
+}
+
 export function Ribbon() {
   const activeTab = useEditorStore((s) => s.activeRibbonTab);
   const setActiveTab = useEditorStore((s) => s.setActiveRibbonTab);
@@ -355,7 +394,10 @@ export function Ribbon() {
 
   const duplicateSelectedShapes = useEditorStore((s) => s.duplicateSelectedShapes);
   const deleteSelectedShapes = useEditorStore((s) => s.deleteSelectedShapes);
-  const updateShapeCell = useEditorStore((s) => s.updateShapeCell);
+  const batchUpdateShapeCells = useEditorStore((s) => s.batchUpdateShapeCells);
+  const editingTextShapeId = useEditorStore((s) => s.editingTextShapeId);
+  const activeTextSelection = useEditorStore((s) => s.activeTextSelection);
+  const formatShapeTextRange = useEditorStore((s) => s.formatShapeTextRange);
   const setSelectedTextDirection = useEditorStore((s) => s.setSelectedTextDirection);
   const setSelectedTextBackground = useEditorStore((s) => s.setSelectedTextBackground);
   const updatePageCell = useEditorStore((s) => s.updatePageCell);
@@ -462,14 +504,30 @@ export function Ribbon() {
       : undefined;
   const hasSelection = selectedShapeIds.length > 0;
   const hasMultiSelection = selectedShapeIds.length >= 2;
+  const hasActiveRangeSelection =
+    editingTextShapeId !== null &&
+    activeTextSelection !== null &&
+    activeTextSelection.shapeId === editingTextShapeId;
 
-  // Read inherited / local display values via resolveShapeCell
+  const activeRangeSummary =
+    hasActiveRangeSelection && primaryShape && primaryShape.id === activeTextSelection.shapeId
+      ? getCharStyleSummaryAtRange(
+          doc,
+          primaryShape,
+          activeTextSelection.start,
+          activeTextSelection.end,
+        )
+      : null;
+
+  // Read inherited / local display values via resolveShapeCell (or active selection range)
   const resolvedFontId = primaryShape
     ? resolveShapeCell(doc, primaryShape, 'Font', 'Character', 0)
     : undefined;
-  const currentFontId = Math.round(
-    parseNumericCell(resolvedFontId?.cell.value, resolvedFontId?.cell.numericValue, 0),
-  );
+  const currentFontId = activeRangeSummary
+    ? activeRangeSummary.fontId
+    : Math.round(
+        parseNumericCell(resolvedFontId?.cell.value, resolvedFontId?.cell.numericValue, 0),
+      );
 
   const resolvedFontSize = primaryShape
     ? resolveShapeCell(doc, primaryShape, 'Size', 'Character', 0)
@@ -479,23 +537,29 @@ export function Ribbon() {
     resolvedFontSize?.cell.numericValue,
     12 * PT_TO_IN,
   );
-  const currentFontSizePt = Math.max(1, Math.round(currentFontSizeIn * 72));
+  const currentFontSizePt = activeRangeSummary
+    ? Math.max(1, Math.round(activeRangeSummary.sizePt))
+    : Math.max(1, Math.round(currentFontSizeIn * 72));
 
   const resolvedCharStyle = primaryShape
     ? resolveShapeCell(doc, primaryShape, 'Style', 'Character', 0)
     : undefined;
-  const currentCharStyleBits = Math.round(
-    parseNumericCell(resolvedCharStyle?.cell.value, resolvedCharStyle?.cell.numericValue, 0),
-  );
+  const currentCharStyleBits = activeRangeSummary
+    ? activeRangeSummary.styleBits
+    : Math.round(
+        parseNumericCell(resolvedCharStyle?.cell.value, resolvedCharStyle?.cell.numericValue, 0),
+      );
 
   const resolvedTextColor = primaryShape
     ? resolveShapeCell(doc, primaryShape, 'Color', 'Character', 0)
     : undefined;
-  const currentTextColor = resolveHexColor(
-    resolvedTextColor?.cell.value,
-    doc.colors,
-    '#1E293B',
-  );
+  const currentTextColor = activeRangeSummary
+    ? activeRangeSummary.color
+    : resolveHexColor(
+        resolvedTextColor?.cell.value,
+        doc.colors,
+        '#1E293B',
+      );
 
   const resolvedVertAlign = primaryShape
     ? resolveShapeCell(doc, primaryShape, 'VerticalAlign')
@@ -708,22 +772,38 @@ export function Ribbon() {
     '#000000',
   );
 
-  // Batch edit helper across ALL selected shapes inside one Undo/Redo transaction
-  const applyToSelected = (label: string, fn: (shapeId: number) => void) => {
-    if (selectedShapeIds.length === 0) return;
-    beginTransaction(label);
-    try {
-      for (const shapeId of selectedShapeIds) {
-        fn(shapeId);
-      }
-    } finally {
-      commitTransaction();
+  // Batch edit helper across ALL selected shapes in ONE page clone + DAG eval + Undo step
+  const collectBatchPatches = (
+    label: string,
+    build: (shapeId: number, push: (patch: Omit<BatchShapeCellPatch, 'shapeId'>) => void) => void,
+  ): number => {
+    if (selectedShapeIds.length === 0) return 0;
+    const patches: BatchShapeCellPatch[] = [];
+    for (const shapeId of selectedShapeIds) {
+      build(shapeId, (patch) => {
+        patches.push({ shapeId, ...patch });
+      });
     }
+    if (patches.length > 0) {
+      batchUpdateShapeCells(label, patches);
+    }
+    return patches.length;
   };
 
   const setFontFamily = (fontId: number) => {
-    applyToSelected('Change Font Family', (shapeId) => {
-      updateShapeCell(shapeId, 'Font', String(fontId), {
+    if (hasActiveRangeSelection && activeTextSelection) {
+      formatShapeTextRange(
+        activeTextSelection.shapeId,
+        activeTextSelection.start,
+        activeTextSelection.end,
+        { font: fontId },
+      );
+      return;
+    }
+    collectBatchPatches('Change Font Family', (_shapeId, push) => {
+      push({
+        cellName: 'Font',
+        rawValue: String(fontId),
         sectionKey: 'Character',
         rowKey: 0,
         unit: 'NUM',
@@ -734,9 +814,20 @@ export function Ribbon() {
 
   const setFontSizePt = (pt: number) => {
     const clamped = Math.max(4, Math.min(144, pt));
+    if (hasActiveRangeSelection && activeTextSelection) {
+      formatShapeTextRange(
+        activeTextSelection.shapeId,
+        activeTextSelection.start,
+        activeTextSelection.end,
+        { sizePt: clamped },
+      );
+      return;
+    }
     const inches = Number((clamped * PT_TO_IN).toFixed(6));
-    applyToSelected('Change Font Size', (shapeId) => {
-      updateShapeCell(shapeId, 'Size', String(inches), {
+    collectBatchPatches('Change Font Size', (_shapeId, push) => {
+      push({
+        cellName: 'Size',
+        rawValue: String(inches),
         sectionKey: 'Character',
         rowKey: 0,
         unit: 'PT',
@@ -758,9 +849,20 @@ export function Ribbon() {
 
   const toggleFontStyleBit = (bit: 1 | 2 | 4) => {
     if (!hasSelection) return;
+    if (hasActiveRangeSelection && activeTextSelection) {
+      formatShapeTextRange(
+        activeTextSelection.shapeId,
+        activeTextSelection.start,
+        activeTextSelection.end,
+        { toggleStyleBit: bit },
+      );
+      return;
+    }
     const nextBits = currentCharStyleBits ^ bit;
-    applyToSelected('Toggle Text Style', (shapeId) => {
-      updateShapeCell(shapeId, 'Style', String(nextBits), {
+    collectBatchPatches('Toggle Text Style', (_shapeId, push) => {
+      push({
+        cellName: 'Style',
+        rawValue: String(nextBits),
         sectionKey: 'Character',
         rowKey: 0,
         unit: 'NUM',
@@ -770,8 +872,19 @@ export function Ribbon() {
   };
 
   const setTextColor = (hex: string) => {
-    applyToSelected('Change Font Color', (shapeId) => {
-      updateShapeCell(shapeId, 'Color', hex, {
+    if (hasActiveRangeSelection && activeTextSelection) {
+      formatShapeTextRange(
+        activeTextSelection.shapeId,
+        activeTextSelection.start,
+        activeTextSelection.end,
+        { color: hex },
+      );
+      return;
+    }
+    collectBatchPatches('Change Font Color', (_shapeId, push) => {
+      push({
+        cellName: 'Color',
+        rawValue: hex,
         sectionKey: 'Character',
         rowKey: 0,
         unit: 'COLOR',
@@ -781,8 +894,10 @@ export function Ribbon() {
   };
 
   const setVerticalAlign = (code: 0 | 1 | 2) => {
-    applyToSelected('Vertical Alignment', (shapeId) => {
-      updateShapeCell(shapeId, 'VerticalAlign', String(code), {
+    collectBatchPatches('Vertical Alignment', (_shapeId, push) => {
+      push({
+        cellName: 'VerticalAlign',
+        rawValue: String(code),
         unit: 'NUM',
         formula: String(code),
       });
@@ -790,8 +905,10 @@ export function Ribbon() {
   };
 
   const setHorizontalAlign = (code: 0 | 1 | 2 | 3) => {
-    applyToSelected('Horizontal Alignment', (shapeId) => {
-      updateShapeCell(shapeId, 'HorzAlign', String(code), {
+    collectBatchPatches('Horizontal Alignment', (_shapeId, push) => {
+      push({
+        cellName: 'HorzAlign',
+        rawValue: String(code),
         sectionKey: 'Paragraph',
         rowKey: 0,
         unit: 'NUM',
@@ -801,22 +918,24 @@ export function Ribbon() {
   };
 
   const setFillColor = (hex: string) => {
-    applyToSelected('Change Fill Color', (shapeId) => {
-      updateShapeCell(shapeId, 'FillForegnd', hex, { unit: 'COLOR', formula: hex });
-      updateShapeCell(shapeId, 'FillPattern', '1', { unit: 'NUM', formula: '1' });
+    collectBatchPatches('Change Fill Color', (_shapeId, push) => {
+      push({ cellName: 'FillForegnd', rawValue: hex, unit: 'COLOR', formula: hex });
+      push({ cellName: 'FillPattern', rawValue: '1', unit: 'NUM', formula: '1' });
     });
   };
 
   const setNoFill = () => {
-    applyToSelected('No Fill', (shapeId) => {
-      updateShapeCell(shapeId, 'FillPattern', '0', { unit: 'NUM', formula: '0' });
+    collectBatchPatches('No Fill', (_shapeId, push) => {
+      push({ cellName: 'FillPattern', rawValue: '0', unit: 'NUM', formula: '0' });
     });
   };
 
   const setFillTransparency = (percent: number) => {
     const frac = Number((percent / 100).toFixed(4));
-    applyToSelected('Fill Transparency', (shapeId) => {
-      updateShapeCell(shapeId, 'FillForegndTrans', String(frac), {
+    collectBatchPatches('Fill Transparency', (_shapeId, push) => {
+      push({
+        cellName: 'FillForegndTrans',
+        rawValue: String(frac),
         unit: 'PER',
         formula: `${percent}%`,
       });
@@ -824,34 +943,51 @@ export function Ribbon() {
   };
 
   const setLineColor = (hex: string) => {
-    applyToSelected('Change Line Color', (shapeId) => {
-      updateShapeCell(shapeId, 'LineColor', hex, { unit: 'COLOR', formula: hex });
-      updateShapeCell(shapeId, 'LinePattern', '1', { unit: 'NUM', formula: '1' });
+    if (selectedShapeIds.length === 0) return;
+    const isBulk = selectedShapeIds.length > 1;
+    const written = collectBatchPatches('Change Line Color', (shapeId, push) => {
+      if (isBulk && activePage) {
+        const shape = findShapeRecursive(activePage.shapes, shapeId);
+        if (!shape || !shapeHasVisibleLine(doc, shape)) {
+          return;
+        }
+      }
+      push({ cellName: 'LineColor', rawValue: hex, unit: 'COLOR', formula: hex });
+      if (!isBulk) {
+        push({ cellName: 'LinePattern', rawValue: '1', unit: 'NUM', formula: '1' });
+      }
     });
+    if (isBulk && written === 0) {
+      setStatusMessage('Skipped shapes without visible lines.');
+    }
   };
 
   const setNoLine = () => {
-    applyToSelected('No Line', (shapeId) => {
-      updateShapeCell(shapeId, 'LinePattern', '0', { unit: 'NUM', formula: '0' });
+    collectBatchPatches('No Line', (_shapeId, push) => {
+      push({ cellName: 'LinePattern', rawValue: '0', unit: 'NUM', formula: '0' });
     });
   };
 
   const setLineWeightPt = (pt: number) => {
     const inches = Number((pt * PT_TO_IN).toFixed(6));
-    applyToSelected('Line Weight', (shapeId) => {
-      updateShapeCell(shapeId, 'LineWeight', String(inches), {
+    collectBatchPatches('Line Weight', (_shapeId, push) => {
+      push({
+        cellName: 'LineWeight',
+        rawValue: String(inches),
         unit: 'PT',
         formula: `${pt} pt`,
       });
       if (currentLinePattern === 0) {
-        updateShapeCell(shapeId, 'LinePattern', '1', { unit: 'NUM', formula: '1' });
+        push({ cellName: 'LinePattern', rawValue: '1', unit: 'NUM', formula: '1' });
       }
     });
   };
 
   const setLineDash = (pattern: number) => {
-    applyToSelected('Line Pattern', (shapeId) => {
-      updateShapeCell(shapeId, 'LinePattern', String(pattern), {
+    collectBatchPatches('Line Pattern', (_shapeId, push) => {
+      push({
+        cellName: 'LinePattern',
+        rawValue: String(pattern),
         unit: 'NUM',
         formula: String(pattern),
       });
@@ -859,12 +995,16 @@ export function Ribbon() {
   };
 
   const setArrows = (beginArrow: number, endArrow: number) => {
-    applyToSelected('Arrowheads', (shapeId) => {
-      updateShapeCell(shapeId, 'BeginArrow', String(beginArrow), {
+    collectBatchPatches('Arrowheads', (_shapeId, push) => {
+      push({
+        cellName: 'BeginArrow',
+        rawValue: String(beginArrow),
         unit: 'NUM',
         formula: String(beginArrow),
       });
-      updateShapeCell(shapeId, 'EndArrow', String(endArrow), {
+      push({
+        cellName: 'EndArrow',
+        rawValue: String(endArrow),
         unit: 'NUM',
         formula: String(endArrow),
       });
@@ -872,8 +1012,10 @@ export function Ribbon() {
   };
 
   const setRounding = (roundingIn: number) => {
-    applyToSelected('Corner Rounding', (shapeId) => {
-      updateShapeCell(shapeId, 'Rounding', String(roundingIn), {
+    collectBatchPatches('Corner Rounding', (_shapeId, push) => {
+      push({
+        cellName: 'Rounding',
+        rawValue: String(roundingIn),
         unit: 'IN',
         formula: `${roundingIn} in`,
       });
@@ -887,19 +1029,25 @@ export function Ribbon() {
         : mode === 'gap'
           ? 'Line Jumps: Gap'
           : 'Line Jumps: None';
-    applyToSelected(label, (shapeId) => {
+    collectBatchPatches(label, (_shapeId, push) => {
       if (mode === 'none') {
-        updateShapeCell(shapeId, 'ConLineJumpCode', '1', {
+        push({
+          cellName: 'ConLineJumpCode',
+          rawValue: '1',
           unit: 'NUM',
           formula: '1',
         });
       } else {
         const styleCode = mode === 'gap' ? 2 : 1;
-        updateShapeCell(shapeId, 'ConLineJumpCode', '0', {
+        push({
+          cellName: 'ConLineJumpCode',
+          rawValue: '0',
           unit: 'NUM',
           formula: '0',
         });
-        updateShapeCell(shapeId, 'ConLineJumpStyle', String(styleCode), {
+        push({
+          cellName: 'ConLineJumpStyle',
+          rawValue: String(styleCode),
           unit: 'NUM',
           formula: String(styleCode),
         });
@@ -908,24 +1056,34 @@ export function Ribbon() {
   };
 
   const applyShadowPreset = (preset: (typeof SHADOW_PRESETS)[number]) => {
-    applyToSelected(`Shadow: ${preset.label}`, (shapeId) => {
-      updateShapeCell(shapeId, 'ShdwPattern', String(preset.pattern), {
+    collectBatchPatches(`Shadow: ${preset.label}`, (_shapeId, push) => {
+      push({
+        cellName: 'ShdwPattern',
+        rawValue: String(preset.pattern),
         unit: 'NUM',
         formula: String(preset.pattern),
       });
-      updateShapeCell(shapeId, 'ShapeShdwType', String(preset.type), {
+      push({
+        cellName: 'ShapeShdwType',
+        rawValue: String(preset.type),
         unit: 'NUM',
         formula: String(preset.type),
       });
-      updateShapeCell(shapeId, 'ShapeShdwOffsetX', String(preset.offsetX), {
+      push({
+        cellName: 'ShapeShdwOffsetX',
+        rawValue: String(preset.offsetX),
         unit: 'IN',
         formula: `${preset.offsetX} in`,
       });
-      updateShapeCell(shapeId, 'ShapeShdwOffsetY', String(preset.offsetY), {
+      push({
+        cellName: 'ShapeShdwOffsetY',
+        rawValue: String(preset.offsetY),
         unit: 'IN',
         formula: `${preset.offsetY} in`,
       });
-      updateShapeCell(shapeId, 'ShapeShdwBlur', String(preset.blur), {
+      push({
+        cellName: 'ShapeShdwBlur',
+        rawValue: String(preset.blur),
         unit: 'IN',
         formula: `${preset.blur} in`,
       });
@@ -933,14 +1091,14 @@ export function Ribbon() {
   };
 
   const setShadowColor = (hex: string) => {
-    applyToSelected('Shadow Color', (shapeId) => {
-      updateShapeCell(shapeId, 'ShdwForegnd', hex, { unit: 'COLOR', formula: hex });
+    collectBatchPatches('Shadow Color', (_shapeId, push) => {
+      push({ cellName: 'ShdwForegnd', rawValue: hex, unit: 'COLOR', formula: hex });
       if (!hasShadow) {
-        updateShapeCell(shapeId, 'ShdwPattern', '1', { unit: 'NUM', formula: '1' });
-        updateShapeCell(shapeId, 'ShapeShdwType', '1', { unit: 'NUM', formula: '1' });
-        updateShapeCell(shapeId, 'ShapeShdwOffsetX', '0.04', { unit: 'IN', formula: '0.04 in' });
-        updateShapeCell(shapeId, 'ShapeShdwOffsetY', '-0.04', { unit: 'IN', formula: '-0.04 in' });
-        updateShapeCell(shapeId, 'ShapeShdwBlur', '0.04', { unit: 'IN', formula: '0.04 in' });
+        push({ cellName: 'ShdwPattern', rawValue: '1', unit: 'NUM', formula: '1' });
+        push({ cellName: 'ShapeShdwType', rawValue: '1', unit: 'NUM', formula: '1' });
+        push({ cellName: 'ShapeShdwOffsetX', rawValue: '0.04', unit: 'IN', formula: '0.04 in' });
+        push({ cellName: 'ShapeShdwOffsetY', rawValue: '-0.04', unit: 'IN', formula: '-0.04 in' });
+        push({ cellName: 'ShapeShdwBlur', rawValue: '0.04', unit: 'IN', formula: '0.04 in' });
       }
     });
   };
@@ -1126,10 +1284,24 @@ export function Ribbon() {
     const shouldSwap =
       (orientation === 'landscape' && !isCurrentlyLandscape) ||
       (orientation === 'portrait' && isCurrentlyLandscape);
+    const nextW = shouldSwap ? pageH : pageW;
+    const nextH = shouldSwap ? pageW : pageH;
+    const matchedSizeId = PAPER_PRESET_IDS.find((id) => {
+      const spec = PAPER_SIZES[id];
+      return (
+        Math.abs(Math.min(nextW, nextH) - Math.min(spec.widthIn, spec.heightIn)) < 0.05 &&
+        Math.abs(Math.max(nextW, nextH) - Math.max(spec.widthIn, spec.heightIn)) < 0.05
+      );
+    });
 
     beginTransaction(`Set Page Orientation (${orientation})`);
     try {
       updatePageCell(activePage.id, 'PrintPageOrientation', String(code), String(code));
+      if (matchedSizeId) {
+        const kind = resolvePaperKindForSize(matchedSizeId, orientation);
+        updatePageCell(activePage.id, 'PaperKind', String(kind), String(kind));
+        updatePageCell(activePage.id, 'DrawingSizeType', '2', '2');
+      }
       if (shouldSwap) {
         updatePageCell(activePage.id, 'PageWidth', String(pageH), `${pageH} in`);
         updatePageCell(activePage.id, 'PageHeight', String(pageW), `${pageW} in`);
@@ -1150,14 +1322,18 @@ export function Ribbon() {
         1,
       ),
     );
-    const isLandscape = orientNum === 2;
+    const orientation: 'portrait' | 'landscape' = orientNum === 2 ? 'landscape' : 'portrait';
+    const orientCode = orientation === 'landscape' ? 2 : 1;
+    const isLandscape = orientation === 'landscape';
     const w = isLandscape ? Math.max(spec.widthIn, spec.heightIn) : Math.min(spec.widthIn, spec.heightIn);
     const h = isLandscape ? Math.min(spec.widthIn, spec.heightIn) : Math.max(spec.widthIn, spec.heightIn);
-    const kind = PAPER_KIND_MAP[sizeId];
+    const kind = resolvePaperKindForSize(sizeId, orientation);
 
     beginTransaction(`Set Paper Size (${spec.name})`);
     try {
+      updatePageCell(activePage.id, 'PrintPageOrientation', String(orientCode), String(orientCode));
       updatePageCell(activePage.id, 'PaperKind', String(kind), String(kind));
+      updatePageCell(activePage.id, 'DrawingSizeType', '2', '2');
       updatePageCell(activePage.id, 'PageWidth', String(w), `${w} in`);
       updatePageCell(activePage.id, 'PageHeight', String(h), `${h} in`);
     } finally {
@@ -1165,6 +1341,13 @@ export function Ribbon() {
     }
     closePopover();
     setStatusMessage(`Page size set to ${spec.name} (${w}" × ${h}").`);
+  };
+
+  const handleToggleAutoSize = () => {
+    if (!activePage) return;
+    const nextVal = activeAutoSize ? 2 : 1;
+    updatePageCell(activePage.id, 'DrawingResizeType', String(nextVal), String(nextVal));
+    setStatusMessage(`Page Auto-Size turned ${nextVal === 1 ? 'ON' : 'OFF'}.`);
   };
 
   const handleCsvFile = async (file: File) => {
@@ -1220,6 +1403,14 @@ export function Ribbon() {
     ),
   );
   const isLandscapePage = activeOrientationCode === 2;
+  const activeAutoSize =
+    Math.round(
+      parseNumericCell(
+        activePage?.sheet.cells.DrawingResizeType?.value,
+        activePage?.sheet.cells.DrawingResizeType?.numericValue,
+        2,
+      ),
+    ) === 1;
 
   const totalConnectors =
     activePage?.shapes.filter((s) => s.sheet.cells.ObjType?.numericValue === 2).length ?? 0;
@@ -1418,8 +1609,8 @@ export function Ribbon() {
             </RibbonGroup>
 
             {/* Font */}
-            <RibbonGroup title="Font">
-              <div className="flex flex-col justify-center gap-1">
+            <RibbonGroup title="Font" dataTextFormatControl>
+              <div data-text-format-control="true" className="flex flex-col justify-center gap-1">
                 <div className="flex items-center gap-0.5">
                   <select
                     aria-label="Font family"
@@ -1451,6 +1642,9 @@ export function Ribbon() {
                     type="button"
                     title="Increase Font Size"
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={() => stepFontSize(1)}
                     className="flex h-[22px] w-[22px] items-center justify-center rounded border border-transparent text-[11px] font-semibold text-[#201F1E] hover:bg-[#E1DFDD] disabled:opacity-40"
                   >
@@ -1460,6 +1654,9 @@ export function Ribbon() {
                     type="button"
                     title="Decrease Font Size"
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={() => stepFontSize(-1)}
                     className="flex h-[22px] w-[22px] items-center justify-center rounded border border-transparent text-[11px] font-semibold text-[#201F1E] hover:bg-[#E1DFDD] disabled:opacity-40"
                   >
@@ -1472,6 +1669,9 @@ export function Ribbon() {
                     title="Bold (Ctrl+B)"
                     active={(currentCharStyleBits & 1) !== 0}
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={() => toggleFontStyleBit(1)}
                   >
                     <Bold className="h-3.5 w-3.5" />
@@ -1480,6 +1680,9 @@ export function Ribbon() {
                     title="Italic (Ctrl+I)"
                     active={(currentCharStyleBits & 2) !== 0}
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={() => toggleFontStyleBit(2)}
                   >
                     <Italic className="h-3.5 w-3.5" />
@@ -1488,6 +1691,9 @@ export function Ribbon() {
                     title="Underline (Ctrl+U)"
                     active={(currentCharStyleBits & 4) !== 0}
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={() => toggleFontStyleBit(4)}
                   >
                     <Underline className="h-3.5 w-3.5" />
@@ -1496,8 +1702,12 @@ export function Ribbon() {
                   <button
                     type="button"
                     data-ribbon-trigger="true"
+                    data-text-format-control="true"
                     title="Font Color"
                     disabled={!hasSelection}
+                    onMouseDown={(e) => {
+                      if (editingTextShapeId !== null) e.preventDefault();
+                    }}
                     onClick={(e) => togglePopover('fontColor', e.currentTarget)}
                     className={`flex h-[24px] items-center gap-0.5 rounded border px-1.5 transition-colors disabled:opacity-40 ${
                       popover?.id === 'fontColor'
@@ -1988,6 +2198,13 @@ export function Ribbon() {
                 active={popover?.id === 'backgrounds'}
                 onClick={(el) => togglePopover('backgrounds', el)}
               />
+              <RibbonBtn
+                icon={<Maximize2 className="h-4 w-4" />}
+                label="Auto-Size"
+                title={`Toggle Page Auto-Size (${activeAutoSize ? 'ON' : 'OFF'})`}
+                active={activeAutoSize}
+                onClick={handleToggleAutoSize}
+              />
             </RibbonGroup>
 
             <RibbonGroup title="Themes">
@@ -2372,12 +2589,15 @@ export function Ribbon() {
           )}
 
           {popover.id === 'fontColor' && (
-            <div className="p-2">
+            <div data-text-format-control="true" className="p-2">
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 Font Color
               </div>
               <SwatchGrid
                 activeHex={currentTextColor}
+                onSwatchMouseDown={(e) => {
+                  if (editingTextShapeId !== null) e.preventDefault();
+                }}
                 onSelect={(hex) => {
                   setTextColor(hex);
                   closePopover();
@@ -3075,9 +3295,11 @@ const FixedPopover = forwardRef<
 function SwatchGrid({
   activeHex,
   onSelect,
+  onSwatchMouseDown,
 }: {
   activeHex: string;
   onSelect: (hex: string) => void;
+  onSwatchMouseDown?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   const normalized = activeHex.toUpperCase();
   return (
@@ -3089,6 +3311,7 @@ function SwatchGrid({
             key={swatch.hex}
             type="button"
             title={`${swatch.label} (${swatch.hex})`}
+            onMouseDown={onSwatchMouseDown}
             onClick={() => onSelect(swatch.hex)}
             className={`h-6 w-full rounded-[2px] border transition-transform hover:scale-105 ${
               selected ? 'ring-2 ring-[#2B579A] ring-offset-1' : 'border-[#C8C6C4]'
@@ -3124,9 +3347,20 @@ function CustomColorRow({
   );
 }
 
-function RibbonGroup({ title, children }: { title: string; children: ReactNode }) {
+function RibbonGroup({
+  title,
+  dataTextFormatControl,
+  children,
+}: {
+  title: string;
+  dataTextFormatControl?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex shrink-0 flex-col justify-between border-r border-[#D2D0CE] pr-1 last:border-r-0">
+    <div
+      data-text-format-control={dataTextFormatControl ? 'true' : undefined}
+      className="flex shrink-0 flex-col justify-between border-r border-[#D2D0CE] pr-1 last:border-r-0"
+    >
       <div className="flex flex-1 items-center gap-0.5">{children}</div>
       <div className="pt-0.5 text-center text-[10px] leading-none text-[#605E5C]">{title}</div>
     </div>
@@ -3211,12 +3445,14 @@ function IconToggleBtn({
   active,
   disabled,
   onClick,
+  onMouseDown,
   children,
 }: {
   title: string;
   active: boolean;
   disabled?: boolean;
   onClick: () => void;
+  onMouseDown?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
 }) {
   return (
@@ -3224,6 +3460,7 @@ function IconToggleBtn({
       type="button"
       title={title}
       disabled={disabled}
+      onMouseDown={onMouseDown}
       onClick={onClick}
       className={`rounded border p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         active

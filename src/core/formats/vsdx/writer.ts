@@ -841,6 +841,177 @@ function replaceOrAppend(root: XmlElement, localName: string, newEl: XmlElement)
   }
 }
 
+function readSheetNumericCell(
+  cells: Record<string, VCell>,
+  name: string,
+): number | undefined {
+  const cell = cells[name];
+  if (!cell) {
+    return undefined;
+  }
+  if (typeof cell.numericValue === 'number' && Number.isFinite(cell.numericValue)) {
+    return cell.numericValue;
+  }
+  const trimmed = cell.value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function matchesDims(w: number, h: number, targetW: number, targetH: number, tol = 0.15): boolean {
+  return Math.abs(w - targetW) <= tol && Math.abs(h - targetH) <= tol;
+}
+
+function inferPaperKind(pageWidth: number, pageHeight: number): number {
+  if (matchesDims(pageWidth, pageHeight, 17, 11)) return 4;
+  if (matchesDims(pageWidth, pageHeight, 11, 17)) return 3;
+  if (matchesDims(pageWidth, pageHeight, 8.5, 11) || matchesDims(pageWidth, pageHeight, 11, 8.5)) {
+    return 1;
+  }
+  if (matchesDims(pageWidth, pageHeight, 8.5, 14) || matchesDims(pageWidth, pageHeight, 14, 8.5)) {
+    return 5;
+  }
+  if (
+    matchesDims(pageWidth, pageHeight, 11.69, 16.54) ||
+    matchesDims(pageWidth, pageHeight, 16.54, 11.69)
+  ) {
+    return 8;
+  }
+  if (
+    matchesDims(pageWidth, pageHeight, 8.27, 11.69) ||
+    matchesDims(pageWidth, pageHeight, 11.69, 8.27)
+  ) {
+    return 9;
+  }
+  return 0;
+}
+
+function normalizePageSheetForWrite(sheet: VShapeSheet): VShapeSheet {
+  const cells: Record<string, VCell> = { ...sheet.cells };
+
+  const ensureInF = (name: string, fallback: number): number => {
+    const existing = cells[name];
+    const parsed = readSheetNumericCell(cells, name);
+    const num = parsed !== undefined ? parsed : fallback;
+    if (existing) {
+      cells[name] = { ...existing, unit: 'IN_F' };
+    } else {
+      cells[name] = {
+        name,
+        value: String(num),
+        numericValue: num,
+        unit: 'IN_F',
+      };
+    }
+    return num;
+  };
+
+  const pageWidth = ensureInF('PageWidth', 8.5);
+  const pageHeight = ensureInF('PageHeight', 11);
+  ensureInF('PageScale', 1);
+  ensureInF('DrawingScale', 1);
+
+  const existingOrientation = readSheetNumericCell(cells, 'PrintPageOrientation');
+  if (existingOrientation !== 1 && existingOrientation !== 2) {
+    const inferred = pageWidth > pageHeight ? 2 : 1;
+    cells.PrintPageOrientation = {
+      name: 'PrintPageOrientation',
+      value: String(inferred),
+      numericValue: inferred,
+      unit: 'NUM',
+    };
+  }
+
+  const existingPaperKind = readSheetNumericCell(cells, 'PaperKind');
+  let paperKind: number;
+  if (existingPaperKind !== undefined) {
+    const rounded = Math.round(existingPaperKind);
+    if (rounded === 3 && pageWidth > pageHeight) {
+      paperKind = 4;
+      cells.PaperKind = {
+        ...cells.PaperKind,
+        name: 'PaperKind',
+        value: '4',
+        numericValue: 4,
+        unit: cells.PaperKind?.unit || 'NUM',
+      };
+      cells.PrintPageOrientation = {
+        name: 'PrintPageOrientation',
+        value: '2',
+        numericValue: 2,
+        unit: 'NUM',
+      };
+    } else {
+      paperKind = rounded;
+    }
+  } else {
+    paperKind = inferPaperKind(pageWidth, pageHeight);
+    cells.PaperKind = {
+      name: 'PaperKind',
+      value: String(paperKind),
+      numericValue: paperKind,
+      unit: 'NUM',
+    };
+  }
+
+  const existingSizeType = readSheetNumericCell(cells, 'DrawingSizeType');
+  if (existingSizeType === undefined) {
+    const sizeType = paperKind > 0 ? 2 : 4;
+    cells.DrawingSizeType = {
+      name: 'DrawingSizeType',
+      value: String(sizeType),
+      numericValue: sizeType,
+      unit: 'NUM',
+    };
+  }
+
+  const existingResizeType = readSheetNumericCell(cells, 'DrawingResizeType');
+  if (existingResizeType === undefined) {
+    cells.DrawingResizeType = {
+      name: 'DrawingResizeType',
+      value: '2',
+      numericValue: 2,
+      unit: 'NUM',
+    };
+  }
+
+  for (const marginName of [
+    'PageLeftMargin',
+    'PageRightMargin',
+    'PageTopMargin',
+    'PageBottomMargin',
+  ] as const) {
+    if (readSheetNumericCell(cells, marginName) === undefined) {
+      cells[marginName] = {
+        name: marginName,
+        value: '0.25',
+        numericValue: 0.25,
+        unit: 'IN',
+      };
+    }
+  }
+
+  return {
+    cells,
+    sections: sheet.sections,
+  };
+}
+
+function appendInlinePageSheet(
+  xmlDoc: XmlDocument,
+  parent: XmlElement,
+  sheet: VShapeSheet,
+): void {
+  const pageSheetEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'PageSheet');
+  pageSheetEl.setAttribute('LineStyle', '0');
+  pageSheetEl.setAttribute('FillStyle', '0');
+  pageSheetEl.setAttribute('TextStyle', '0');
+  appendShapeSheetContents(xmlDoc, pageSheetEl, sheet);
+  parent.appendChild(pageSheetEl);
+}
+
 function writeDocumentPart(
   pkg: OpcPackage,
   doc: VDocument,
@@ -867,6 +1038,24 @@ function writeDocumentPart(
   }
 
   replaceOrAppend(root, 'Colors', buildColorsElement(xmlDoc, doc.colors));
+  if (!getFirstChildElement(root, 'DocumentSettings')) {
+    const docSettingsEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'DocumentSettings');
+    docSettingsEl.setAttribute('TopPage', String(doc.pages[0]?.id ?? 0));
+    docSettingsEl.setAttribute('DefaultTextStyle', '3');
+    docSettingsEl.setAttribute('DefaultLineStyle', '3');
+    docSettingsEl.setAttribute('DefaultFillStyle', '3');
+    docSettingsEl.setAttribute('DefaultGuideStyle', '0');
+    const dynGridEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'DynamicGridEnabled');
+    dynGridEl.appendChild(xmlDoc.createTextNode('1'));
+    docSettingsEl.appendChild(dynGridEl);
+
+    const colorsEl = getFirstChildElement(root, 'Colors');
+    if (colorsEl) {
+      root.insertBefore(docSettingsEl, colorsEl);
+    } else {
+      root.appendChild(docSettingsEl);
+    }
+  }
   replaceOrAppend(root, 'FaceNames', buildFaceNamesElement(xmlDoc, doc.faceNames));
   replaceOrAppend(root, 'StyleSheets', buildStyleSheetsElement(xmlDoc, doc.styleSheets));
   replaceOrAppend(root, 'DocumentSheet', buildDocumentSheetElement(xmlDoc, doc.documentSheet));
@@ -992,6 +1181,7 @@ function writeMasters(
     if (master.prompt !== undefined) {
       masterEl.setAttribute('Prompt', master.prompt);
     }
+    appendInlinePageSheet(mastersDoc, masterEl, master.pageSheet);
     masterEl.appendChild(createRelElement(mastersDoc, relId));
     mastersRoot.appendChild(masterEl);
 
@@ -1000,10 +1190,6 @@ function writeMasters(
     if (!contentRoot) {
       throw new Error('Failed to create MasterContents root element');
     }
-
-    const pageSheetEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'PageSheet');
-    appendShapeSheetContents(contentDoc, pageSheetEl, master.pageSheet);
-    contentRoot.appendChild(pageSheetEl);
 
     if (master.shapes.length > 0) {
       const shapesEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'Shapes');
@@ -1080,6 +1266,7 @@ function writePages(
     if (page.backPageId !== undefined) {
       pageEl.setAttribute('BackPage', String(page.backPageId));
     }
+    appendInlinePageSheet(pagesDoc, pageEl, normalizePageSheetForWrite(page.sheet));
     pageEl.appendChild(createRelElement(pagesDoc, relId));
     pagesRoot.appendChild(pageEl);
 
@@ -1088,10 +1275,6 @@ function writePages(
     if (!contentRoot) {
       throw new Error('Failed to create PageContents root element');
     }
-
-    const pageSheetEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'PageSheet');
-    appendShapeSheetContents(contentDoc, pageSheetEl, page.sheet);
-    contentRoot.appendChild(pageSheetEl);
 
     if (page.shapes.length > 0) {
       const shapesEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'Shapes');

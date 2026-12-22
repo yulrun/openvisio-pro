@@ -957,6 +957,12 @@ export function createPage(options?: CreatePageOptions): VPage {
       formula: `${roundCacheValue(options.drawingScale)} in`,
     });
   }
+  const finalW = pageSheet.cells.PageWidth?.numericValue ?? 8.5;
+  const finalH = pageSheet.cells.PageHeight?.numericValue ?? 11;
+  const inferredOrient = finalW > finalH ? 2 : 1;
+  pageSheet.cells.PrintPageOrientation = createCell('PrintPageOrientation', inferredOrient, {
+    unit: 'NUM',
+  });
 
   const page: VPage = {
     id,

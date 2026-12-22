@@ -23,6 +23,7 @@ import {
   createShape,
   getNextShapeId,
 } from '@/core/document/factory';
+import { resolvePaperKindForSize } from '@/core/formats/print/tiling';
 import { readVsd } from '@/core/formats/vsd/chunkParsers';
 import { readVsdx } from '@/core/formats/vsdx/reader';
 import { writeVsdx, type VsdxOutputFormat } from '@/core/formats/vsdx/writer';
@@ -61,6 +62,14 @@ import {
 } from '@/core/shapesheet/evaluator';
 import { resolveEffectiveSections, resolveShapeCell } from '@/core/shapesheet/inheritance';
 import {
+  applyCharFormatToShapeRange,
+  type CharFormatPatch,
+} from '@/core/shapesheet/richText';
+import {
+  createSheetInfoMaster,
+  createSheetTitleMaster,
+} from '@/core/stencils/sheetBasicsMasters';
+import {
   exportStencilToVssx,
   getDefaultStencils,
   instantiateMaster,
@@ -82,6 +91,7 @@ import type {
   VSection,
   VShape,
   VStencil,
+  VTextRun,
 } from '@/types/visio';
 
 // ---------------------------------------------------------------------------
@@ -112,6 +122,71 @@ export interface DiagnosticLogEntry {
   cellKey?: string;
   message: string;
 }
+
+export interface BatchShapeCellPatch {
+  shapeId: number;
+  cellName: string;
+  rawValue: string;
+  formula?: string;
+  unit?: string;
+  sectionKey?: string;
+  rowKey?: string | number;
+}
+
+export interface TextSelectionRange {
+  shapeId: number;
+  start: number;
+  end: number;
+}
+
+const AUTO_SAVE_ENABLED_KEY = 'openvisio.autoSaveEnabled';
+const AUTO_SAVE_INTERVAL_KEY = 'openvisio.autoSaveIntervalMinutes';
+
+function readStorage(key: string): string | null {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return null;
+  }
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or access errors.
+  }
+}
+
+function loadInitialAutoSaveEnabled(): boolean {
+  const raw = readStorage(AUTO_SAVE_ENABLED_KEY);
+  return raw === 'true' || raw === '1';
+}
+
+function loadInitialAutoSaveIntervalMinutes(): number {
+  const raw = readStorage(AUTO_SAVE_INTERVAL_KEY);
+  if (raw === null) return 5;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 5;
+  return Math.max(1, Math.min(60, Math.round(parsed)));
+}
+
+const INHERITED_PAGE_CELLS: readonly string[] = [
+  'PrintPageOrientation',
+  'PaperKind',
+  'DrawingSizeType',
+  'DrawingResizeType',
+  'PageLeftMargin',
+  'PageRightMargin',
+  'PageTopMargin',
+  'PageBottomMargin',
+];
 
 const MAX_ACTIVITY_LOG_ENTRIES = 1500;
 let logEntrySequence = 0;
@@ -644,6 +719,44 @@ function createCloneMasterRowCommand(
   };
 }
 
+function parseBatchSectionKey(sectionKey: string): { name: string; index?: number } {
+  const colonIdx = sectionKey.indexOf(':');
+  if (colonIdx > 0) {
+    const rawName = sectionKey.slice(0, colonIdx);
+    const rawIndex = sectionKey.slice(colonIdx + 1);
+    if (/^\d+$/.test(rawIndex)) {
+      return { name: rawName, index: Number(rawIndex) };
+    }
+  }
+  return { name: sectionKey };
+}
+
+function findBatchRowIndex(rows: VRow[], rowKey: string | number): number {
+  if (typeof rowKey === 'number') {
+    return rows.findIndex((r) => r.index === rowKey);
+  }
+  const byName = rows.findIndex((r) => r.name === rowKey);
+  if (byName !== -1) return byName;
+  if (/^\d+$/.test(rowKey)) {
+    const numKey = Number(rowKey);
+    return rows.findIndex((r) => r.index === numKey);
+  }
+  return -1;
+}
+
+function buildShapeMapRecursive(
+  shapes: readonly VShape[],
+  out: Map<number, VShape> = new Map(),
+): Map<number, VShape> {
+  for (const shape of shapes) {
+    out.set(shape.id, shape);
+    if (shape.shapes.length > 0) {
+      buildShapeMapRecursive(shape.shapes, out);
+    }
+  }
+  return out;
+}
+
 function evaluatePageCopy(doc: VDocument, pageId: number): { doc: VDocument; errors: string[] } {
   const pageIdx = doc.pages.findIndex((p) => p.id === pageId);
   if (pageIdx === -1) return { doc, errors: [] };
@@ -659,6 +772,17 @@ function evaluatePageCopy(doc: VDocument, pageId: number): { doc: VDocument; err
     ...res.cycles.map((c) => `Circular reference detected: ${c.join(' -> ')}`),
   ];
   return { doc: nextDoc, errors };
+}
+
+function evaluateAllPagesCopy(nextDoc: VDocument): { doc: VDocument; errors: string[] } {
+  const clonedPages = nextDoc.pages.map((p) => structuredClone(p));
+  const evaluatedDoc: VDocument = { ...nextDoc, pages: clonedPages };
+  const res = evaluator.evaluateDocument(evaluatedDoc);
+  const errors = [
+    ...res.errors.map((e) => `Formula error in ${e.cellKey}: ${e.error}`),
+    ...res.cycles.map((c) => `Circular reference detected: ${c.join(' -> ')}`),
+  ];
+  return { doc: evaluatedDoc, errors };
 }
 
 function createReplacePageShapesCommand(
@@ -1173,8 +1297,51 @@ function createFloorplanDocument(): { doc: VDocument; selectedIds: number[] } {
 function createTemplateDocument(template: TemplateId): { doc: VDocument; selectedIds: number[] } {
   switch (template) {
     case 'blank': {
-      const page = createPage({ id: 0, name: 'Page-1', width: 8.5, height: 11 });
+      const page = createPage({
+        id: 0,
+        name: 'Page-1',
+        width: 17,
+        height: 11,
+      });
+      page.sheet.cells.PaperKind = createCell(
+        'PaperKind',
+        resolvePaperKindForSize('tabloid', 'landscape'),
+        { unit: 'NUM' },
+      );
+      page.sheet.cells.PrintPageOrientation = createCell('PrintPageOrientation', 2, {
+        unit: 'NUM',
+      });
+      page.sheet.cells.DrawingSizeType = createCell('DrawingSizeType', 2, { unit: 'NUM' });
+      page.sheet.cells.DrawingResizeType = createCell('DrawingResizeType', 2, { unit: 'NUM' });
+      page.sheet.cells.PageLeftMargin = createCell('PageLeftMargin', 0.25, {
+        unit: 'IN',
+        formula: '0.25 in',
+      });
+      page.sheet.cells.PageRightMargin = createCell('PageRightMargin', 0.25, {
+        unit: 'IN',
+        formula: '0.25 in',
+      });
+      page.sheet.cells.PageTopMargin = createCell('PageTopMargin', 0.25, {
+        unit: 'IN',
+        formula: '0.25 in',
+      });
+      page.sheet.cells.PageBottomMargin = createCell('PageBottomMargin', 0.25, {
+        unit: 'IN',
+        formula: '0.25 in',
+      });
       const doc = createDocument({ title: 'Drawing1', fileName: 'Drawing1.vsdx', pages: [page] });
+      const titleMaster = createSheetTitleMaster();
+      const infoMaster = createSheetInfoMaster();
+      const { shape: titleShape } = instantiateMaster(doc, page, titleMaster, {
+        pinX: 8.5,
+        pinY: 5.5,
+      });
+      page.shapes.push(titleShape);
+      const { shape: infoShape } = instantiateMaster(doc, page, infoMaster, {
+        pinX: 8.5,
+        pinY: 5.5,
+      });
+      page.shapes.push(infoShape);
       evaluator.evaluateDocument(doc);
       return { doc, selectedIds: [] };
     }
@@ -1205,7 +1372,14 @@ export interface EditorState {
   selectedShapeIds: number[];
   selectedConnectionPoint: SelectedConnectionPoint | null;
   editingTextShapeId: number | null;
+  activeTextSelection: TextSelectionRange | null;
   editingMaster: EditingMasterState | null;
+
+  // Auto-Save & Dirty State
+  autoSaveEnabled: boolean;
+  autoSaveIntervalMinutes: number;
+  lastAutoSavedAt: string | null;
+  hasUnsavedChanges: boolean;
 
   // History
   canUndo: boolean;
@@ -1270,6 +1444,10 @@ export interface EditorState {
   selectAllShapes: () => void;
   clearSelection: () => void;
   setEditingTextShapeId: (id: number | null) => void;
+  setActiveTextSelection: (sel: TextSelectionRange | null) => void;
+  setAutoSaveEnabled: (enabled: boolean) => void;
+  setAutoSaveIntervalMinutes: (minutes: number) => void;
+  markDocumentSaved: (isAutoSave?: boolean) => void;
   toggleViewOption: (key: ViewOptionKey) => void;
   setZoom: (zoom: number) => void;
   setPan: (x: number, y: number) => void;
@@ -1340,10 +1518,18 @@ export interface EditorState {
       mergeKey?: string;
     },
   ) => void;
+  batchUpdateShapeCells: (label: string, patches: readonly BatchShapeCellPatch[]) => void;
   updateSelectedCell: (cellName: string, rawValue: string, formula?: string) => void;
   executeShapeAction: (shapeId: number, actionRowKey: string | number) => void;
   updateUserCell: (shapeId: number, rowName: string, rawValue: string) => void;
   updateShapeText: (shapeId: number, text: string) => void;
+  updateShapeRichText: (shapeId: number, runs: VTextRun[]) => void;
+  formatShapeTextRange: (
+    shapeId: number,
+    start: number,
+    end: number,
+    patch: CharFormatPatch,
+  ) => void;
   setSelectedTextDirection: (mode: TextDirectionMode, customDeg?: number) => void;
   setSelectedTextBackground: (color: string | null, transparencyPct?: number) => void;
   addConnectionPoint: (shapeId: number, localX: number, localY: number) => void;
@@ -1425,6 +1611,21 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     const { doc: evaluatedDoc, errors } = evaluatePageCopy(nextDoc, targetPageId);
     set({
       doc: evaluatedDoc,
+      hasUnsavedChanges: true,
+      ...syncHistory(),
+      ...(errors.length > 0 ? { diagnostics: errors } : {}),
+      ...extra,
+    });
+  };
+
+  const commitDocAllPages = (
+    nextDoc: VDocument,
+    extra?: Partial<EditorState>,
+  ): void => {
+    const { doc: evaluatedDoc, errors } = evaluateAllPagesCopy(nextDoc);
+    set({
+      doc: evaluatedDoc,
+      hasUnsavedChanges: true,
       ...syncHistory(),
       ...(errors.length > 0 ? { diagnostics: errors } : {}),
       ...extra,
@@ -1447,7 +1648,14 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     selectedShapeIds: initialStarter.selectedIds,
     selectedConnectionPoint: null,
     editingTextShapeId: null,
+    activeTextSelection: null,
     editingMaster: null,
+
+    // Auto-Save & Dirty State
+    autoSaveEnabled: loadInitialAutoSaveEnabled(),
+    autoSaveIntervalMinutes: loadInitialAutoSaveIntervalMinutes(),
+    lastAutoSavedAt: null,
+    hasUnsavedChanges: false,
 
     canUndo: false,
     canRedo: false,
@@ -1478,7 +1686,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     showProtectionDialog: false,
     showVisualAidsDialog: false,
 
-    zoom: 0.9,
+    zoom: 0.7,
     panX: 0,
     panY: 0,
     viewportMetrics: {
@@ -1505,7 +1713,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     // -----------------------------------------------------------------------
     undo: () => {
       if (!commandStack.canUndo) return;
-      const res = commandStack.undo(get().doc);
+      const prevDoc = get().doc;
+      const res = commandStack.undo(prevDoc);
       const validPageId = getPageById(res.state, get().activePageId)
         ? get().activePageId
         : (res.state.pages[0]?.id ?? 0);
@@ -1513,23 +1722,34 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const survivingSelection = page
         ? get().selectedShapeIds.filter((id) => Boolean(findShapeRecursive(page.shapes, id)))
         : [];
-      commitDoc(res.state, validPageId, {
+      const extra: Partial<EditorState> = {
         activePageId: validPageId,
         selectedShapeIds: survivingSelection,
         statusMessage: res.command ? `Undid: ${res.command.label}` : null,
-      });
+      };
+      if (res.state.pages.length !== prevDoc.pages.length) {
+        commitDocAllPages(res.state, extra);
+      } else {
+        commitDoc(res.state, validPageId, extra);
+      }
     },
 
     redo: () => {
       if (!commandStack.canRedo) return;
-      const res = commandStack.redo(get().doc);
+      const prevDoc = get().doc;
+      const res = commandStack.redo(prevDoc);
       const validPageId = getPageById(res.state, get().activePageId)
         ? get().activePageId
         : (res.state.pages[0]?.id ?? 0);
-      commitDoc(res.state, validPageId, {
+      const extra: Partial<EditorState> = {
         activePageId: validPageId,
         statusMessage: res.command ? `Redid: ${res.command.label}` : null,
-      });
+      };
+      if (res.state.pages.length !== prevDoc.pages.length) {
+        commitDocAllPages(res.state, extra);
+      } else {
+        commitDoc(res.state, validPageId, extra);
+      }
     },
 
     beginTransaction: (label) => {
@@ -1583,9 +1803,40 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
 
     clearSelection: () =>
-      set({ selectedShapeIds: [], selectedConnectionPoint: null, editingTextShapeId: null }),
+      set({
+        selectedShapeIds: [],
+        selectedConnectionPoint: null,
+        editingTextShapeId: null,
+        activeTextSelection: null,
+      }),
 
-    setEditingTextShapeId: (id) => set({ editingTextShapeId: id }),
+    setEditingTextShapeId: (id) =>
+      set(
+        id === null
+          ? { editingTextShapeId: null, activeTextSelection: null }
+          : { editingTextShapeId: id },
+      ),
+
+    setActiveTextSelection: (sel) => set({ activeTextSelection: sel }),
+
+    setAutoSaveEnabled: (enabled) => {
+      writeStorage(AUTO_SAVE_ENABLED_KEY, String(enabled));
+      set({ autoSaveEnabled: enabled });
+    },
+
+    setAutoSaveIntervalMinutes: (minutes) => {
+      const safe = Number.isFinite(minutes) ? minutes : 5;
+      const clamped = Math.max(1, Math.min(60, Math.round(safe)));
+      writeStorage(AUTO_SAVE_INTERVAL_KEY, String(clamped));
+      set({ autoSaveIntervalMinutes: clamped });
+    },
+
+    markDocumentSaved: (isAutoSave) =>
+      set(
+        isAutoSave
+          ? { hasUnsavedChanges: false, lastAutoSavedAt: new Date().toISOString() }
+          : { hasUnsavedChanges: false },
+      ),
 
     toggleViewOption: (key) => set((state) => ({ [key]: !state[key] })),
 
@@ -1714,21 +1965,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       const cmd = createUpdateMetadataCommand(prevMetadata, nextMetadata);
       const updatedDoc = commandStack.execute(cmd, currentDoc);
-      const clonedPages = updatedDoc.pages.map((p) => structuredClone(p));
-      const evaluatedDoc: VDocument = {
-        ...updatedDoc,
-        pages: clonedPages,
-      };
-      const evalRes = evaluator.evaluateDocument(evaluatedDoc);
-      const errors = [
-        ...evalRes.errors.map((e) => `Formula error in ${e.cellKey}: ${e.error}`),
-        ...evalRes.cycles.map((c) => `Circular reference detected: ${c.join(' -> ')}`),
-      ];
-      set({
-        doc: evaluatedDoc,
-        ...syncHistory(),
-        ...(errors.length > 0 ? { diagnostics: errors } : {}),
-      });
+      commitDocAllPages(updatedDoc);
     },
 
     setStatusMessage: (msg) => set({ statusMessage: msg }),
@@ -1765,10 +2002,24 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         height,
       });
 
-      runCmd(createAddPageCommand(newPage, { label: `Add ${name}` }), nextId, {
+      if (activePage) {
+        for (const cellName of INHERITED_PAGE_CELLS) {
+          const srcCell = activePage.sheet.cells[cellName];
+          if (srcCell) {
+            newPage.sheet.cells[cellName] = structuredClone(srcCell);
+          }
+        }
+      }
+
+      const nextDoc = commandStack.execute(
+        createAddPageCommand(newPage, { label: `Add ${name}` }),
+        doc,
+      );
+      commitDocAllPages(nextDoc, {
         activePageId: nextId,
         selectedShapeIds: [],
         editingTextShapeId: null,
+        activeTextSelection: null,
       });
     },
 
@@ -1786,10 +2037,12 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           ? (remaining[Math.min(idx, remaining.length - 1)]?.id ?? remaining[0].id)
           : activePageId;
 
-      runCmd(createDeletePageCommand(pageId), nextActiveId, {
+      const nextDoc = commandStack.execute(createDeletePageCommand(pageId), doc);
+      commitDocAllPages(nextDoc, {
         activePageId: nextActiveId,
         selectedShapeIds: [],
         editingTextShapeId: null,
+        activeTextSelection: null,
       });
     },
 
@@ -1820,7 +2073,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           return { ...d, pages };
         },
       };
-      runCmd(cmd, pageId);
+      const nextDoc = commandStack.execute(cmd, doc);
+      commitDocAllPages(nextDoc);
     },
 
     setPageBackground: (pageId, backPageId) => {
@@ -2909,6 +3163,198 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       );
     },
 
+    batchUpdateShapeCells: (label, patches) => {
+      if (patches.length === 0) return;
+      const { activePageId } = get();
+
+      const grouped = new Map<number, BatchShapeCellPatch[]>();
+      for (const patch of patches) {
+        const list = grouped.get(patch.shapeId);
+        if (list) {
+          list.push(patch);
+        } else {
+          grouped.set(patch.shapeId, [patch]);
+        }
+      }
+
+      interface BatchUndoEntry {
+        shapeId: number;
+        sectionKey?: string;
+        rowKey?: string | number;
+        cellName: string;
+        prevCell: VCell | undefined;
+        existed: boolean;
+        createdSection: boolean;
+        createdRow: boolean;
+      }
+
+      let captured = false;
+      const undoEntries: BatchUndoEntry[] = [];
+
+      const cmd: Command<VDocument> = {
+        label,
+        timestamp: Date.now(),
+        execute(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const shapeMap = buildShapeMapRecursive(nextPage.shapes);
+
+          for (const [shapeId, shapePatches] of grouped) {
+            const shape = shapeMap.get(shapeId);
+            if (!shape) continue;
+
+            for (const patch of shapePatches) {
+              const trimmed = patch.rawValue.trim();
+              const num = Number(trimmed);
+              const isNumeric = trimmed !== '' && Number.isFinite(num);
+              const nextCell = createCell(patch.cellName, isNumeric ? num : patch.rawValue, {
+                numericValue: isNumeric ? num : undefined,
+                unit: patch.unit,
+                formula: patch.formula ?? patch.rawValue,
+              });
+
+              if (patch.sectionKey === undefined) {
+                if (!captured) {
+                  const existed = Object.prototype.hasOwnProperty.call(
+                    shape.sheet.cells,
+                    patch.cellName,
+                  );
+                  undoEntries.push({
+                    shapeId,
+                    cellName: patch.cellName,
+                    existed,
+                    prevCell: existed ? structuredClone(shape.sheet.cells[patch.cellName]) : undefined,
+                    createdSection: false,
+                    createdRow: false,
+                  });
+                }
+                shape.sheet.cells[patch.cellName] = nextCell;
+                continue;
+              }
+
+              let sec = shape.sheet.sections[patch.sectionKey];
+              const createdSection = !sec;
+              if (!sec) {
+                sec = {
+                  ...parseBatchSectionKey(patch.sectionKey),
+                  cells: {},
+                  rows: [],
+                };
+                shape.sheet.sections[patch.sectionKey] = sec;
+              }
+
+              if (patch.rowKey === undefined) {
+                if (!captured) {
+                  const existed = Object.prototype.hasOwnProperty.call(sec.cells, patch.cellName);
+                  undoEntries.push({
+                    shapeId,
+                    sectionKey: patch.sectionKey,
+                    cellName: patch.cellName,
+                    existed,
+                    prevCell: existed ? structuredClone(sec.cells[patch.cellName]) : undefined,
+                    createdSection,
+                    createdRow: false,
+                  });
+                }
+                sec.cells[patch.cellName] = nextCell;
+                continue;
+              }
+
+              let rowIdx = findBatchRowIndex(sec.rows, patch.rowKey);
+              const createdRow = rowIdx === -1;
+              if (createdRow) {
+                const newRow: VRow = {
+                  ...(typeof patch.rowKey === 'number'
+                    ? { index: patch.rowKey }
+                    : { name: patch.rowKey }),
+                  cells: {},
+                };
+                sec.rows.push(newRow);
+                rowIdx = sec.rows.length - 1;
+              }
+
+              const row = sec.rows[rowIdx];
+              if (!captured) {
+                const existed = Object.prototype.hasOwnProperty.call(row.cells, patch.cellName);
+                undoEntries.push({
+                  shapeId,
+                  sectionKey: patch.sectionKey,
+                  rowKey: patch.rowKey,
+                  cellName: patch.cellName,
+                  existed,
+                  prevCell: existed ? structuredClone(row.cells[patch.cellName]) : undefined,
+                  createdSection,
+                  createdRow,
+                });
+              }
+              row.cells[patch.cellName] = nextCell;
+            }
+          }
+
+          captured = true;
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+        undo(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const shapeMap = buildShapeMapRecursive(nextPage.shapes);
+
+          for (let i = undoEntries.length - 1; i >= 0; i -= 1) {
+            const entry = undoEntries[i];
+            const shape = shapeMap.get(entry.shapeId);
+            if (!shape) continue;
+
+            if (entry.sectionKey === undefined) {
+              if (entry.existed && entry.prevCell) {
+                shape.sheet.cells[entry.cellName] = structuredClone(entry.prevCell);
+              } else {
+                delete shape.sheet.cells[entry.cellName];
+              }
+              continue;
+            }
+
+            if (entry.createdSection) {
+              delete shape.sheet.sections[entry.sectionKey];
+              continue;
+            }
+
+            const sec = shape.sheet.sections[entry.sectionKey];
+            if (!sec) continue;
+
+            if (entry.rowKey === undefined) {
+              if (entry.existed && entry.prevCell) {
+                sec.cells[entry.cellName] = structuredClone(entry.prevCell);
+              } else {
+                delete sec.cells[entry.cellName];
+              }
+              continue;
+            }
+
+            const rowIdx = findBatchRowIndex(sec.rows, entry.rowKey);
+            if (rowIdx === -1) continue;
+
+            if (entry.createdRow) {
+              sec.rows.splice(rowIdx, 1);
+            } else if (entry.existed && entry.prevCell) {
+              sec.rows[rowIdx].cells[entry.cellName] = structuredClone(entry.prevCell);
+            } else {
+              delete sec.rows[rowIdx].cells[entry.cellName];
+            }
+          }
+
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+      };
+
+      runCmd(cmd, activePageId);
+    },
+
     updateSelectedCell: (cellName, rawValue, formula) => {
       const { selectedShapeIds } = get();
       if (selectedShapeIds.length === 0) return;
@@ -3085,6 +3531,133 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         createUpdateTextCommand(activePageId, shapeId, text === '' ? undefined : [{ text, cp: 0, pp: 0 }]),
         activePageId,
       );
+    },
+
+    updateShapeRichText: (shapeId, runs) => {
+      const { doc, activePageId } = get();
+      const page = getPageById(doc, activePageId);
+      if (!page) return;
+      const shape = findShapeRecursive(page.shapes, shapeId);
+      if (!shape) return;
+      if (readBoolCell(doc, shape, 'LockTextEdit')) return;
+
+      const nextRunsSnapshot = runs.length === 0 ? undefined : structuredClone(runs);
+      let captured = false;
+      let prevText: VTextRun[] | undefined;
+
+      const cmd: Command<VDocument> = {
+        label: 'Edit Rich Text',
+        timestamp: Date.now(),
+        execute(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const targetShape = findShapeRecursive(nextPage.shapes, shapeId);
+          if (!targetShape) return d;
+          if (!captured) {
+            captured = true;
+            prevText = targetShape.text ? structuredClone(targetShape.text) : undefined;
+          }
+          if (nextRunsSnapshot === undefined) {
+            delete targetShape.text;
+          } else {
+            targetShape.text = structuredClone(nextRunsSnapshot);
+          }
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+        undo(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const targetShape = findShapeRecursive(nextPage.shapes, shapeId);
+          if (!targetShape) return d;
+          if (prevText === undefined) {
+            delete targetShape.text;
+          } else {
+            targetShape.text = structuredClone(prevText);
+          }
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+      };
+
+      runCmd(cmd, activePageId);
+    },
+
+    formatShapeTextRange: (shapeId, start, end, patch) => {
+      const { doc, activePageId } = get();
+      const page = getPageById(doc, activePageId);
+      if (!page) return;
+      const shape = findShapeRecursive(page.shapes, shapeId);
+      if (!shape) return;
+      if (readBoolCell(doc, shape, 'LockTextEdit')) return;
+
+      const { runs, charRows } = applyCharFormatToShapeRange(doc, shape, start, end, patch);
+      const nextCharRowsSnapshot = structuredClone(charRows);
+      const nextRunsSnapshot = runs.length === 0 ? undefined : structuredClone(runs);
+
+      let captured = false;
+      let prevCharSection: VSection | undefined;
+      let prevText: VTextRun[] | undefined;
+
+      const cmd: Command<VDocument> = {
+        label: 'Format Text',
+        timestamp: Date.now(),
+        execute(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const targetShape = findShapeRecursive(nextPage.shapes, shapeId);
+          if (!targetShape) return d;
+          if (!captured) {
+            captured = true;
+            prevCharSection = targetShape.sheet.sections.Character
+              ? structuredClone(targetShape.sheet.sections.Character)
+              : undefined;
+            prevText = targetShape.text ? structuredClone(targetShape.text) : undefined;
+          }
+          const existingChar = targetShape.sheet.sections.Character;
+          targetShape.sheet.sections.Character = {
+            name: 'Character',
+            ...(existingChar?.index !== undefined ? { index: existingChar.index } : {}),
+            cells: existingChar ? structuredClone(existingChar.cells) : {},
+            rows: structuredClone(nextCharRowsSnapshot),
+          };
+          if (nextRunsSnapshot !== undefined) {
+            targetShape.text = structuredClone(nextRunsSnapshot);
+          } else if (prevText !== undefined) {
+            delete targetShape.text;
+          }
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+        undo(d) {
+          const pIdx = d.pages.findIndex((p) => p.id === activePageId);
+          if (pIdx === -1) return d;
+          const nextPage = structuredClone(d.pages[pIdx]);
+          const targetShape = findShapeRecursive(nextPage.shapes, shapeId);
+          if (!targetShape) return d;
+          if (prevCharSection !== undefined) {
+            targetShape.sheet.sections.Character = structuredClone(prevCharSection);
+          } else {
+            delete targetShape.sheet.sections.Character;
+          }
+          if (prevText !== undefined) {
+            targetShape.text = structuredClone(prevText);
+          } else {
+            delete targetShape.text;
+          }
+          const pages = d.pages.slice();
+          pages[pIdx] = nextPage;
+          return { ...d, pages };
+        },
+      };
+
+      runCmd(cmd, activePageId);
     },
 
     setSelectedTextDirection: (mode, customDeg) => {
@@ -4799,13 +5372,15 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         selectedShapeIds: selectedIds,
         selectedConnectionPoint: null,
         editingTextShapeId: null,
+        activeTextSelection: null,
         editingMaster: null,
         diagnostics: [],
         legacyUpgradePrompt: false,
+        hasUnsavedChanges: false,
         guidesByPage: {},
         panX: 0,
         panY: 0,
-        zoom: 0.9,
+        zoom: template === 'blank' ? 0.7 : 0.9,
         showBackstage: false,
         statusMessage: `Created new ${template} drawing.`,
         ...syncHistory(),
@@ -4919,11 +5494,13 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           selectedShapeIds: [],
           selectedConnectionPoint: null,
           editingTextShapeId: null,
+          activeTextSelection: null,
           editingMaster: null,
           diagnostics: [...warnings, ...evalErrors, ...cycleErrors],
           fileLoadLog: [...state.fileLoadLog, fileEntry],
           activityLog: appendActivityLog(state.activityLog, logEntries),
           legacyUpgradePrompt: isLegacy,
+          hasUnsavedChanges: false,
           showBackstage: false,
           panX: 0,
           panY: 0,
@@ -4974,6 +5551,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       set({
         doc: docCopy,
         legacyUpgradePrompt: false,
+        hasUnsavedChanges: false,
         statusMessage: `Saved "${docCopy.metadata.fileName}".`,
       });
       return bytes;

@@ -88,6 +88,7 @@ const MIN_PRINTABLE_IN = 0.01;
 const PAPER_KIND_MAP: Record<number, PaperSizeId> = {
   1: 'letter',  // DMPAPER_LETTER
   3: 'tabloid', // DMPAPER_TABLOID
+  4: 'tabloid', // DMPAPER_LEDGER (17x11 Tabloid Landscape)
   5: 'legal',   // DMPAPER_LEGAL
   8: 'a3',      // DMPAPER_A3
   9: 'a4',      // DMPAPER_A4
@@ -96,6 +97,29 @@ const PAPER_KIND_MAP: Record<number, PaperSizeId> = {
   66: 'archD',  // DMPAPER_D_SHEET / Arch D variant
   67: 'archE',  // DMPAPER_E_SHEET / Arch E variant
 };
+
+/** Resolve the Windows/Visio DEVMODE `PaperKind` ID for a paper size and orientation. */
+export function resolvePaperKindForSize(
+  paperSize: PaperSizeId,
+  orientation: 'portrait' | 'landscape',
+): number {
+  switch (paperSize) {
+    case 'letter':
+      return 1;
+    case 'tabloid':
+      return orientation === 'landscape' ? 4 : 3;
+    case 'legal':
+      return 5;
+    case 'a3':
+      return 8;
+    case 'a4':
+      return 9;
+    case 'archD':
+      return 25;
+    case 'archE':
+      return 26;
+  }
+}
 
 function readNumericCell(cells: Record<string, VCell>, name: string, fallback: number): number {
   const cell = cells[name];

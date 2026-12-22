@@ -1,0 +1,215 @@
+import JSZip from 'jszip';
+import { describe, expect, it } from 'vitest';
+import { createCell, createDocument, createPage, createShape } from '@/core/document/factory';
+import { formatAutoSaveFileName } from '@/core/formats/autoSave';
+import { buildShapeTextLayout } from '@/core/formats/print/pdfExport';
+import { resolvePaperKindForSize } from '@/core/formats/print/tiling';
+import { readVsdx } from '@/core/formats/vsdx/reader';
+import { writeVsdx } from '@/core/formats/vsdx/writer';
+import { ShapeSheetEvaluator } from '@/core/shapesheet/evaluator';
+import {
+  applyCharFormatToShapeRange,
+  getCharStyleSummaryAtRange,
+  updateRichTextPreservingRuns,
+} from '@/core/shapesheet/richText';
+import { createSheetInfoMaster, createSheetTitleMaster } from '@/core/stencils/sheetBasicsMasters';
+import { instantiateMaster } from '@/core/stencils/stencilManager';
+import { useEditorStore } from '@/store/useEditorStore';
+
+describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrapping & AutoSave', () => {
+  it('writes inline <PageSheet> inside pages.xml (not pageN.xml) with Tabloid Landscape and Auto-Size off', async () => {
+    const page = createPage({ id: 1, name: 'Sheet-1', width: 17, height: 11 });
+    page.sheet.cells.PaperKind = createCell('PaperKind', resolvePaperKindForSize('tabloid', 'landscape'), { unit: 'NUM' });
+    page.sheet.cells.PrintPageOrientation = createCell('PrintPageOrientation', 2, { unit: 'NUM' });
+    page.sheet.cells.DrawingSizeType = createCell('DrawingSizeType', 2, { unit: 'NUM' });
+    page.sheet.cells.DrawingResizeType = createCell('DrawingResizeType', 2, { unit: 'NUM' });
+
+    const doc = createDocument({ title: 'ExportCheck', fileName: 'ExportCheck.vsdx', pages: [page] });
+    const bytes = await writeVsdx(doc, { preserveRawArchive: false });
+
+    const zip = await JSZip.loadAsync(bytes);
+    const pagesXml = await zip.file('visio/pages/pages.xml')!.async('string');
+    const page1Xml = await zip.file('visio/pages/page1.xml')!.async('string');
+    const docXml = await zip.file('visio/document.xml')!.async('string');
+
+    expect(pagesXml).toContain('<PageSheet');
+    expect(pagesXml).toContain("PaperKind");
+    expect(pagesXml).toContain("PrintPageOrientation");
+    expect(pagesXml).toContain("DrawingSizeType");
+    expect(pagesXml).toContain("DrawingResizeType");
+    expect(pagesXml.indexOf('<PageSheet')).toBeLessThan(pagesXml.indexOf('<Rel '));
+    expect(page1Xml).not.toContain('<PageSheet');
+    expect(docXml).toContain('<DocumentSettings');
+
+    const reloaded = await readVsdx(bytes, { fileName: 'ExportCheck.vsdx' });
+    expect(reloaded.warnings).toEqual([]);
+    const rp = reloaded.document.pages[0].sheet.cells;
+    expect(rp.PageWidth?.numericValue).toBeCloseTo(17, 4);
+    expect(rp.PageHeight?.numericValue).toBeCloseTo(11, 4);
+    expect(rp.PaperKind?.numericValue).toBe(4);
+    expect(rp.PrintPageOrientation?.numericValue).toBe(2);
+    expect(rp.DrawingSizeType?.numericValue).toBe(2);
+    expect(rp.DrawingResizeType?.numericValue).toBe(2);
+  });
+
+  it('normalizes PaperKind=3 on a 17x11 landscape page to PaperKind=4 during .vsdx export', async () => {
+    const page = createPage({ id: 0, name: 'Landscape', width: 17, height: 11 });
+    page.sheet.cells.PaperKind = createCell('PaperKind', 3, { unit: 'NUM' });
+    const doc = createDocument({ pages: [page] });
+    const bytes = await writeVsdx(doc, { preserveRawArchive: false });
+    const reloaded = await readVsdx(bytes, { fileName: 'Norm.vsdx' });
+    expect(reloaded.document.pages[0].sheet.cells.PaperKind?.numericValue).toBe(4);
+    expect(reloaded.document.pages[0].sheet.cells.PrintPageOrientation?.numericValue).toBe(2);
+  });
+
+  it('snaps Sheet Info & Sheet Title to their formula corners on drop', () => {
+    const page = createPage({ id: 0, name: 'Page-1', width: 17, height: 11 });
+    const doc = createDocument({ pages: [page] });
+    const title = instantiateMaster(doc, page, createSheetTitleMaster(), { pinX: 4, pinY: 4 }).shape;
+    page.shapes.push(title);
+    const info = instantiateMaster(doc, page, createSheetInfoMaster(), { pinX: 6, pinY: 6 }).shape;
+    page.shapes.push(info);
+
+    const ev = new ShapeSheetEvaluator();
+    ev.evaluateDocument(doc);
+
+    expect(title.sheet.cells.PinX?.numericValue).toBeCloseTo(8.5, 4);
+    expect(title.sheet.cells.PinY?.numericValue).toBeCloseTo(10.25, 4);
+    expect(title.sheet.cells.Width?.numericValue).toBeCloseTo(17, 4);
+
+    const infoW = info.sheet.cells.Width?.numericValue ?? 3.125;
+    const infoH = info.sheet.cells.Height?.numericValue ?? 2.125;
+    expect(info.sheet.cells.PinX?.numericValue).toBeCloseTo(17 - infoW / 2, 4);
+    expect(info.sheet.cells.PinY?.numericValue).toBeCloseTo(infoH / 2, 4);
+  });
+
+  it('auto-updates Sheet Info PAGENUMBER/PAGECOUNT and metadata fields across pages', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+    store.updateDocumentMetadata({
+      category: '12 WING',
+      title: '126.200 MHz TWR',
+      subject: 'FIG 2-02',
+    });
+
+    const getInfoField = (pageIdx: number, rowIdx: number): string | undefined => {
+      const p = useEditorStore.getState().doc.pages[pageIdx];
+      const infoGroup = p.shapes.find((s) => s.type === 'Group' && s.shapes.length === 1);
+      const child = infoGroup?.shapes[0];
+      return child?.sheet.sections.Field?.rows.find((r) => r.index === rowIdx)?.cells.Value?.value;
+    };
+
+    expect(getInfoField(0, 0)).toBe('12 WING');
+    expect(getInfoField(0, 1)).toBe('126.200 MHz TWR');
+    expect(getInfoField(0, 2)).toBe('FIG 2-02');
+    expect(getInfoField(0, 3)).toBe('1');
+    expect(getInfoField(0, 4)).toBe('1');
+
+    // Add Page-2 -> inherits Tabloid Landscape + updates Page-1 PAGECOUNT to 2
+    store.addPage();
+    expect(useEditorStore.getState().doc.pages).toHaveLength(2);
+    expect(useEditorStore.getState().doc.pages[1].sheet.cells.PageWidth?.numericValue).toBeCloseTo(17, 4);
+    expect(useEditorStore.getState().doc.pages[1].sheet.cells.PaperKind?.numericValue).toBe(4);
+    expect(getInfoField(0, 4)).toBe('2');
+
+    // Delete Page-2 -> Page-1 PAGECOUNT reverts to 1
+    const p2Id = useEditorStore.getState().doc.pages[1].id;
+    store.deletePage(p2Id);
+    expect(getInfoField(0, 4)).toBe('1');
+  });
+
+  it('batchUpdateShapeCells updates 1,500 shapes in a single fast undoable step', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+    const page = structuredClone(useEditorStore.getState().doc.pages[0]);
+    for (let i = 0; i < 1500; i++) {
+      page.shapes.push(
+        createShape({
+          id: 1000 + i,
+          pinX: (i % 50) * 0.3,
+          pinY: Math.floor(i / 50) * 0.3,
+          width: 0.2,
+          height: 0.2,
+        }),
+      );
+    }
+    useEditorStore.setState((s) => ({
+      doc: { ...s.doc, pages: [page, ...s.doc.pages.slice(1)] },
+    }));
+
+    const patches = Array.from({ length: 1500 }, (_, i) => ({
+      shapeId: 1000 + i,
+      cellName: 'LineColor',
+      rawValue: '#FF0000',
+      formula: '#FF0000',
+      unit: 'COLOR',
+    }));
+
+    const t0 = performance.now();
+    useEditorStore.getState().batchUpdateShapeCells('Bulk Red', patches);
+    const elapsed = performance.now() - t0;
+
+    expect(elapsed).toBeLessThan(1500);
+    const pAfter = useEditorStore.getState().doc.pages[0];
+    expect(pAfter.shapes.find((s) => s.id === 1000)?.sheet.cells.LineColor?.value).toBe('#FF0000');
+    expect(pAfter.shapes.find((s) => s.id === 2499)?.sheet.cells.LineColor?.value).toBe('#FF0000');
+
+    useEditorStore.getState().undo();
+    const pUndo = useEditorStore.getState().doc.pages[0];
+    expect(pUndo.shapes.find((s) => s.id === 2499)?.sheet.cells.LineColor?.value).not.toBe('#FF0000');
+  });
+
+  it('character-breaks unbroken long words inside narrow text boxes', () => {
+    const shape = createShape({
+      id: 1,
+      width: 1,
+      height: 1,
+      text: 'SUPERCALIFRAGILISTICEXPIALIDOCIOUS',
+    });
+    const doc = createDocument({ pages: [createPage({ id: 0, name: 'Wrap', width: 8.5, height: 11 })] });
+    doc.pages[0].shapes.push(shape);
+
+    const layout = buildShapeTextLayout(doc, shape, 96, 96, 96);
+    expect(layout).not.toBeNull();
+    expect(layout!.lines.length).toBeGreaterThanOrEqual(2);
+    for (const line of layout!.lines) {
+      expect(line.lineWidthPx).toBeLessThanOrEqual(96);
+    }
+  });
+
+  it('formats highlighted text ranges independently and preserves runs on edit', () => {
+    const shape = createShape({ id: 1, width: 3, height: 1, text: 'Hello Visio World' });
+    const doc = createDocument({ pages: [createPage({ id: 0, name: 'RT', width: 8.5, height: 11 })] });
+    doc.pages[0].shapes.push(shape);
+
+    const res = applyCharFormatToShapeRange(doc, shape, 6, 11, {
+      toggleStyleBit: 1,
+      color: '#FF0000',
+      sizePt: 18,
+    });
+    expect(res.runs.map((r) => r.text).join('')).toBe('Hello Visio World');
+    expect(res.runs.length).toBe(3);
+
+    shape.text = res.runs;
+    shape.sheet.sections.Character = { name: 'Character', cells: {}, rows: res.charRows };
+
+    const mid = getCharStyleSummaryAtRange(doc, shape, 7, 10);
+    expect(mid.styleBits & 1).toBe(1);
+    expect(mid.color.toUpperCase()).toBe('#FF0000');
+    expect(mid.sizePt).toBeCloseTo(18, 1);
+
+    const head = getCharStyleSummaryAtRange(doc, shape, 1, 3);
+    expect(head.styleBits & 1).toBe(0);
+
+    const edited = updateRichTextPreservingRuns(res.runs, 'Hello Visio Pro World');
+    expect(edited.map((r) => r.text).join('')).toBe('Hello Visio Pro World');
+    expect(edited[0].cp).toBe(res.runs[0].cp);
+  });
+
+  it('appends [AutoSave] once without duplicating existing [AutoSave] tag', () => {
+    expect(formatAutoSaveFileName('Diagram1.vsdx')).toBe('Diagram1 [AutoSave].vsdx');
+    expect(formatAutoSaveFileName('Diagram1 [AutoSave].vsdx')).toBe('Diagram1 [AutoSave].vsdx');
+    expect(formatAutoSaveFileName('diagram1 [autosave].vsd', 'vsdx')).toBe('diagram1 [autosave].vsdx');
+    expect(formatAutoSaveFileName('')).toBe('Drawing1 [AutoSave].vsdx');
+  });
+});

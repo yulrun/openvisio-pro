@@ -199,6 +199,11 @@ function isSimpleNumericFormula(formula: string | undefined): boolean {
   );
 }
 
+function hasGuardedOrPageFormula(cell: VCell | undefined): boolean {
+  if (!cell?.formula) return false;
+  return /\bGUARD\s*\(/i.test(cell.formula) || /\bThePage!/i.test(cell.formula);
+}
+
 function shiftCoordinateCell(
   doc: VDocument,
   source: VShape,
@@ -446,34 +451,42 @@ export function instantiateMaster(
       const nextEndX = options.pinX + dx * 0.5;
       const nextEndY = options.pinY + dy * 0.5;
 
-      shape.sheet.cells.BeginX = {
-        name: 'BeginX',
-        value: String(nextBeginX),
-        numericValue: nextBeginX,
-        unit: 'IN',
-        formula: `${nextBeginX} in`,
-      };
-      shape.sheet.cells.BeginY = {
-        name: 'BeginY',
-        value: String(nextBeginY),
-        numericValue: nextBeginY,
-        unit: 'IN',
-        formula: `${nextBeginY} in`,
-      };
-      shape.sheet.cells.EndX = {
-        name: 'EndX',
-        value: String(nextEndX),
-        numericValue: nextEndX,
-        unit: 'IN',
-        formula: `${nextEndX} in`,
-      };
-      shape.sheet.cells.EndY = {
-        name: 'EndY',
-        value: String(nextEndY),
-        numericValue: nextEndY,
-        unit: 'IN',
-        formula: `${nextEndY} in`,
-      };
+      if (!hasGuardedOrPageFormula(shape.sheet.cells.BeginX)) {
+        shape.sheet.cells.BeginX = {
+          name: 'BeginX',
+          value: String(nextBeginX),
+          numericValue: nextBeginX,
+          unit: 'IN',
+          formula: `${nextBeginX} in`,
+        };
+      }
+      if (!hasGuardedOrPageFormula(shape.sheet.cells.BeginY)) {
+        shape.sheet.cells.BeginY = {
+          name: 'BeginY',
+          value: String(nextBeginY),
+          numericValue: nextBeginY,
+          unit: 'IN',
+          formula: `${nextBeginY} in`,
+        };
+      }
+      if (!hasGuardedOrPageFormula(shape.sheet.cells.EndX)) {
+        shape.sheet.cells.EndX = {
+          name: 'EndX',
+          value: String(nextEndX),
+          numericValue: nextEndX,
+          unit: 'IN',
+          formula: `${nextEndX} in`,
+        };
+      }
+      if (!hasGuardedOrPageFormula(shape.sheet.cells.EndY)) {
+        shape.sheet.cells.EndY = {
+          name: 'EndY',
+          value: String(nextEndY),
+          numericValue: nextEndY,
+          unit: 'IN',
+          formula: `${nextEndY} in`,
+        };
+      }
     }
 
     shape.sheet.cells.DropOnPageScale = createCell('DropOnPageScale', dropScale, {
@@ -481,20 +494,24 @@ export function instantiateMaster(
       formula: String(dropScale),
     });
 
-    shape.sheet.cells.PinX = {
-      name: 'PinX',
-      value: String(options.pinX),
-      numericValue: options.pinX,
-      unit: 'IN',
-      formula: `${options.pinX} in`,
-    };
-    shape.sheet.cells.PinY = {
-      name: 'PinY',
-      value: String(options.pinY),
-      numericValue: options.pinY,
-      unit: 'IN',
-      formula: `${options.pinY} in`,
-    };
+    if (!hasGuardedOrPageFormula(shape.sheet.cells.PinX)) {
+      shape.sheet.cells.PinX = {
+        name: 'PinX',
+        value: String(options.pinX),
+        numericValue: options.pinX,
+        unit: 'IN',
+        formula: `${options.pinX} in`,
+      };
+    }
+    if (!hasGuardedOrPageFormula(shape.sheet.cells.PinY)) {
+      shape.sheet.cells.PinY = {
+        name: 'PinY',
+        value: String(options.pinY),
+        numericValue: options.pinY,
+        unit: 'IN',
+        formula: `${options.pinY} in`,
+      };
+    }
   }
 
   if (options.text !== undefined) {

@@ -236,18 +236,19 @@ describe('renderPageToSvgString', () => {
     const doc = createDocument({ pages: [page] });
 
     const screenSvg = renderPageToSvgString(doc, page, { forPrint: false });
-    expect(screenSvg).toContain('SHOW_ME');
-    expect(screenSvg).not.toContain('HIDE_ME');
-    expect(screenSvg).toContain('SCREEN_ONLY');
-    expect(screenSvg).toContain('NON_PRINT_CELL');
-    expect(screenSvg).toContain('GUIDE_LINE');
+    const stripTags = (s: string) => s.replace(/<[^>]+>/g, '');
+    expect(stripTags(screenSvg)).toContain('SHOW_ME');
+    expect(stripTags(screenSvg)).not.toContain('HIDE_ME');
+    expect(stripTags(screenSvg)).toContain('SCREEN_ONLY');
+    expect(stripTags(screenSvg)).toContain('NON_PRINT_CELL');
+    expect(stripTags(screenSvg)).toContain('GUIDE_LINE');
 
     const printSvg = renderPageToSvgString(doc, page, { forPrint: true });
-    expect(printSvg).toContain('SHOW_ME');
-    expect(printSvg).not.toContain('HIDE_ME');
-    expect(printSvg).not.toContain('SCREEN_ONLY');
-    expect(printSvg).not.toContain('NON_PRINT_CELL');
-    expect(printSvg).not.toContain('GUIDE_LINE');
+    expect(stripTags(printSvg)).toContain('SHOW_ME');
+    expect(stripTags(printSvg)).not.toContain('HIDE_ME');
+    expect(stripTags(printSvg)).not.toContain('SCREEN_ONLY');
+    expect(stripTags(printSvg)).not.toContain('NON_PRINT_CELL');
+    expect(stripTags(printSvg)).not.toContain('GUIDE_LINE');
   });
 
   it('escapes XML special characters (<, >, &, ", \') in shape text, headers, and footers', () => {

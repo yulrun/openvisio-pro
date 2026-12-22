@@ -11,6 +11,7 @@ import { StencilPane } from '@/components/Shell/StencilPane';
 import { TitleBar } from '@/components/Shell/TitleBar';
 import { VisioDialogs } from '@/components/Shell/VisioDialogs';
 import { MasterEditorBanner } from '@/components/Stencils/MasterEditorBanner';
+import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { findShapeChain } from '@/core/geometry/transforms';
 import { resolveShapeCell } from '@/core/shapesheet/inheritance';
 import { computeDynamicGrid, SCREEN_DPI } from '@/core/units/units';
@@ -40,6 +41,39 @@ function triggerSaveDownload(bytes: Uint8Array, fileName: string): void {
 export function App() {
   const showStencilPane = useEditorStore((s) => s.showStencilPane);
   const showInspectorPane = useEditorStore((s) => s.showInspectorPane);
+  const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
+  const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
+
+  useEffect(() => {
+    if (!autoSaveEnabled) return;
+    let inFlight = false;
+    const intervalMs = Math.max(1, autoSaveIntervalMinutes) * 60_000;
+    const timer = window.setInterval(() => {
+      if (inFlight) return;
+      const state = useEditorStore.getState();
+      if (!state.hasUnsavedChanges) return;
+      inFlight = true;
+      void (async () => {
+        try {
+          const bytes = await state.saveDocumentBytes('vsdx');
+          const outName = formatAutoSaveFileName(state.doc.metadata.fileName, 'vsdx');
+          triggerSaveDownload(bytes, outName);
+          state.markDocumentSaved(true);
+          state.setStatusMessage(`Auto-saved "${outName}".`);
+        } catch (err) {
+          state.setStatusMessage(
+            `Auto-save failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          inFlight = false;
+        }
+      })();
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [autoSaveEnabled, autoSaveIntervalMinutes]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -101,6 +135,7 @@ export function App() {
                 '',
               ) + '.vsdx';
             triggerSaveDownload(bytes, outName);
+            store.markDocumentSaved(false);
           } catch (err) {
             store.setStatusMessage(
               `Save failed: ${err instanceof Error ? err.message : String(err)}`,
