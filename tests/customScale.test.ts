@@ -3,6 +3,7 @@ import {
   formatCustomScaleEquation,
   parseCustomDrawingScale,
 } from '@/core/units/drawingScale';
+import { computeDynamicGrid } from '@/core/units/units';
 import { useEditorStore } from '@/store/useEditorStore';
 
 describe('custom drawing scale parser', () => {
@@ -74,5 +75,29 @@ describe('custom drawing scale parser', () => {
         'imperial',
       ),
     ).toBe('1.5 in = 1.25 ft');
+  });
+
+  it('scales dynamic grid spacing and snap step when scaleWithDrawing is enabled', () => {
+    const unscaled = computeDynamicGrid(1.0, {
+      pageScale: 1,
+      drawingScale: 25,
+      scaleWithDrawing: false,
+    });
+    expect(unscaled.minorStepIn).toBeCloseTo(0.25, 6);
+
+    // At 1 in = 25 in and zoom=1 (96 px/in => 3.84 px/drawing-in), smallest ladder step >= 14px is 4 drawing in = 4/25 = 0.16 page in
+    const scaled = computeDynamicGrid(1.0, {
+      pageScale: 1,
+      drawingScale: 25,
+      scaleWithDrawing: true,
+    });
+    expect(scaled.minorStepIn).toBeCloseTo(4 / 25, 6);
+    expect(scaled.majorStepIn).toBeCloseTo(16 / 25, 6);
+
+    const store = useEditorStore.getState();
+    expect(store.scaleGridWithDrawing).toBe(false);
+    store.setScaleGridWithDrawing(true);
+    expect(useEditorStore.getState().scaleGridWithDrawing).toBe(true);
+    store.setScaleGridWithDrawing(false);
   });
 });

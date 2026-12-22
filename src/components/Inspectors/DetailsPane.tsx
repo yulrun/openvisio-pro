@@ -113,6 +113,8 @@ export function DetailsPane() {
   const activePageId = useEditorStore((s) => s.activePageId);
   const updateDocumentMetadata = useEditorStore((s) => s.updateDocumentMetadata);
   const updatePageDocumentSetup = useEditorStore((s) => s.updatePageDocumentSetup);
+  const scaleGridWithDrawing = useEditorStore((s) => s.scaleGridWithDrawing);
+  const setScaleGridWithDrawing = useEditorStore((s) => s.setScaleGridWithDrawing);
 
   const location = doc.metadata.category ?? '';
   const name = doc.metadata.title ?? '';
@@ -604,6 +606,17 @@ export function DetailsPane() {
                   )}
                 </div>
               )}
+
+              <label className="flex cursor-pointer items-center gap-1.5 pt-1 text-[10.5px] text-[#323130] select-none">
+                <input
+                  id="details-scale-grid-checkbox"
+                  type="checkbox"
+                  checked={scaleGridWithDrawing}
+                  onChange={(e) => setScaleGridWithDrawing(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded-[2px] border-[#8A8886] accent-[#2B579A]"
+                />
+                <span>Scale dynamic grid &amp; snap to drawing scale</span>
+              </label>
             </div>
 
             {/* Summary */}

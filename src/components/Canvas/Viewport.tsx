@@ -527,6 +527,7 @@ export function Viewport() {
   const zoom = useEditorStore((s) => s.zoom);
   const showRulers = useEditorStore((s) => s.showRulers);
   const showGrid = useEditorStore((s) => s.showGrid);
+  const scaleGridWithDrawing = useEditorStore((s) => s.scaleGridWithDrawing);
   const showGuides = useEditorStore((s) => s.showGuides);
   const showPageBreaks = useEditorStore((s) => s.showPageBreaks);
   const showPageMargins = useEditorStore((s) => s.showPageMargins);
@@ -608,8 +609,13 @@ export function Viewport() {
   const drawingScale = page.sheet.cells.DrawingScale?.numericValue || 1;
 
   const dynamicGrid = useMemo(
-    () => computeDynamicGrid(zoom, { pageScale, drawingScale }),
-    [zoom, pageScale, drawingScale],
+    () =>
+      computeDynamicGrid(zoom, {
+        pageScale,
+        drawingScale,
+        scaleWithDrawing: scaleGridWithDrawing,
+      }),
+    [zoom, pageScale, drawingScale, scaleGridWithDrawing],
   );
   const gridSpacingIn = dynamicGrid.minorStepIn;
 
@@ -1418,10 +1424,11 @@ export function Viewport() {
           if (!chain) return;
           let targetPt = visioPt;
           if (curSnap.snapGrid && !e.altKey) {
-            const curZoom = useEditorStore.getState().zoom;
-            const curGrid = computeDynamicGrid(curZoom, {
+            const curState = useEditorStore.getState();
+            const curGrid = computeDynamicGrid(curState.zoom, {
               pageScale: curPage.sheet.cells.PageScale?.numericValue || 1,
               drawingScale: curPage.sheet.cells.DrawingScale?.numericValue || 1,
+              scaleWithDrawing: curState.scaleGridWithDrawing,
             });
             const step = curGrid.minorStepIn;
             if (step > 0) {

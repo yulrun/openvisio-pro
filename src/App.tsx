@@ -333,9 +333,14 @@ export function App() {
         (store.selectedConnectionPoint !== null || store.selectedShapeIds.length > 0)
       ) {
         e.preventDefault();
+        const activePage = store.doc.pages.find((p) => p.id === store.activePageId);
         const step = e.shiftKey
           ? 1 / (SCREEN_DPI * Math.max(0.05, store.zoom))
-          : computeDynamicGrid(store.zoom).minorStepIn;
+          : computeDynamicGrid(store.zoom, {
+              pageScale: activePage?.sheet.cells.PageScale?.numericValue || 1,
+              drawingScale: activePage?.sheet.cells.DrawingScale?.numericValue || 1,
+              scaleWithDrawing: store.scaleGridWithDrawing,
+            }).minorStepIn;
         const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
         const dy = e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0;
 

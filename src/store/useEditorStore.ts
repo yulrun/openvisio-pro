@@ -1432,6 +1432,7 @@ export interface EditorState {
   showBackstage: boolean;
   showRulers: boolean;
   showGrid: boolean;
+  scaleGridWithDrawing: boolean;
   showGuides: boolean;
   showPageBreaks: boolean;
   showPageMargins: boolean;
@@ -1481,6 +1482,7 @@ export interface EditorState {
   setAutoSaveIntervalMinutes: (minutes: number) => void;
   markDocumentSaved: (isAutoSave?: boolean) => void;
   toggleViewOption: (key: ViewOptionKey) => void;
+  setScaleGridWithDrawing: (enabled: boolean) => void;
   setZoom: (zoom: number) => void;
   setPan: (x: number, y: number) => void;
   syncViewportScroll: (metrics: Partial<ViewportMetrics>) => void;
@@ -1720,6 +1722,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     showBackstage: false,
     showRulers: true,
     showGrid: true,
+    scaleGridWithDrawing: false,
     showGuides: true,
     showPageBreaks: false,
     showPageMargins: true,
@@ -1891,6 +1894,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       ),
 
     toggleViewOption: (key) => set((state) => ({ [key]: !state[key] })),
+
+    setScaleGridWithDrawing: (enabled) => set({ scaleGridWithDrawing: enabled }),
 
     setZoom: (zoom) => set({ zoom: Math.min(4, Math.max(0.1, zoom)) }),
 

@@ -63,27 +63,59 @@ const DYNAMIC_GRID_LADDER_IN: readonly number[] = [
   32,
 ];
 
+const SCALED_GRID_LADDER_IN: readonly number[] = [
+  ...DYNAMIC_GRID_LADDER_IN,
+  64,
+  128,
+  256,
+  512,
+  1024,
+  2048,
+  4096,
+];
+
 /**
  * Compute zoom-adaptive Visio dynamic grid spacing in inches and screen pixels.
  * Picks the smallest ladder step where `step * SCREEN_DPI * zoom >= minMinorPx`.
+ * When `scaleWithDrawing` is true, ladder steps are evaluated in drawing-scale
+ * inches and converted back to page inches so grid lines & snapping match the
+ * active drawing scale ratio.
  */
 export function computeDynamicGrid(
   zoom: number,
-  options?: { pageScale?: number; drawingScale?: number; minMinorPx?: number },
+  options?: {
+    pageScale?: number;
+    drawingScale?: number;
+    minMinorPx?: number;
+    scaleWithDrawing?: boolean;
+  },
 ): DynamicGridSpec {
   const safeZoom = Number.isFinite(zoom) ? Math.max(0.01, zoom) : 0.01;
   const minMinorPx = options?.minMinorPx ?? 14;
   const pxPerInch = SCREEN_DPI * safeZoom;
   const subdivisionsPerMajor = 4;
 
-  let minorStepIn = DYNAMIC_GRID_LADDER_IN[DYNAMIC_GRID_LADDER_IN.length - 1];
-  for (const step of DYNAMIC_GRID_LADDER_IN) {
-    if (step * pxPerInch >= minMinorPx) {
-      minorStepIn = step;
+  const pageScale = options?.pageScale ?? 1;
+  const drawingScale = options?.drawingScale ?? 1;
+  const useScaled =
+    Boolean(options?.scaleWithDrawing) &&
+    Number.isFinite(pageScale) &&
+    Number.isFinite(drawingScale) &&
+    pageScale > 0 &&
+    drawingScale > 0;
+  const scaleFactor = useScaled ? drawingScale / pageScale : 1;
+  const ladder = useScaled ? SCALED_GRID_LADDER_IN : DYNAMIC_GRID_LADDER_IN;
+
+  const pxPerDrawingInch = pxPerInch / scaleFactor;
+  let drawingStepIn = ladder[ladder.length - 1];
+  for (const step of ladder) {
+    if (step * pxPerDrawingInch >= minMinorPx) {
+      drawingStepIn = step;
       break;
     }
   }
 
+  const minorStepIn = drawingStepIn / scaleFactor;
   const majorStepIn = minorStepIn * subdivisionsPerMajor;
   return {
     minorStepIn,
