@@ -6,23 +6,9 @@ import {
   resolvePaperKindForSize,
   type PaperSizeId,
 } from '@/core/formats/print/tiling';
+import { DRAWING_SCALE_PRESETS } from '@/core/units/drawingScale';
 import { useEditorStore } from '@/store/useEditorStore';
 import type { VShape } from '@/types/visio';
-
-const DRAWING_SCALE_PRESETS: Array<{
-  id: string;
-  label: string;
-  pageScale: number;
-  drawingScale: number;
-  drawingUnit: string;
-}> = [
-  { id: '1:1', label: '1:1 (No scale)', pageScale: 1, drawingScale: 1, drawingUnit: 'in' },
-  { id: '1:2', label: '1:2 (Half size)', pageScale: 0.5, drawingScale: 1, drawingUnit: 'in' },
-  { id: '1/4in=1ft', label: '1/4" = 1\' (Architectural)', pageScale: 0.25, drawingScale: 12, drawingUnit: 'in' },
-  { id: '1in=10ft', label: '1" = 10\' (Site plan)', pageScale: 1, drawingScale: 120, drawingUnit: 'in' },
-  { id: '1:50', label: '1:50 (Metric / Eng)', pageScale: 1, drawingScale: 50, drawingUnit: 'in' },
-  { id: '1:100', label: '1:100 (Campus)', pageScale: 1, drawingScale: 100, drawingUnit: 'in' },
-];
 
 const PAPER_ID_BY_KIND: Record<number, PaperSizeId> = {
   1: 'letter',
@@ -85,6 +71,7 @@ export function PageSetupDialog() {
   const doc = useEditorStore((s) => s.doc);
   const activePageId = useEditorStore((s) => s.activePageId);
   const updatePageCell = useEditorStore((s) => s.updatePageCell);
+  const updatePageDocumentSetup = useEditorStore((s) => s.updatePageDocumentSetup);
   const setPageBackground = useEditorStore((s) => s.setPageBackground);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
@@ -126,9 +113,17 @@ export function PageSetupDialog() {
 
     const ps = readNum(cells.PageScale?.numericValue, cells.PageScale?.value, 1);
     const ds = readNum(cells.DrawingScale?.numericValue, cells.DrawingScale?.value, 1);
-    const matched = DRAWING_SCALE_PRESETS.find(
-      (p) => Math.abs(p.pageScale - ps) < 1e-4 && Math.abs(p.drawingScale - ds) < 1e-2,
-    );
+    const matched =
+      DRAWING_SCALE_PRESETS.find(
+        (p) =>
+          Math.abs(p.pageScaleIn - ps) < 1e-4 &&
+          Math.abs(p.drawingScaleIn - ds) < 1e-2 &&
+          p.pageScaleUnit === cells.PageScale?.unit &&
+          p.drawingScaleUnit === cells.DrawingScale?.unit,
+      ) ??
+      DRAWING_SCALE_PRESETS.find(
+        (p) => Math.abs(p.pageScaleIn - ps) < 1e-4 && Math.abs(p.drawingScaleIn - ds) < 1e-2,
+      );
     setScalePreset(matched?.id ?? '1:1');
 
     setMarginL(String(readNum(cells.PageLeftMargin?.numericValue, cells.PageLeftMargin?.value, 0.25)));
@@ -203,15 +198,22 @@ export function PageSetupDialog() {
   const handleApply = () => {
     const preset = DRAWING_SCALE_PRESETS.find((p) => p.id === scalePreset) ?? DRAWING_SCALE_PRESETS[0];
     const paperKind = resolvePaperKindForSize(paperSize, orientation);
-    const resizeTypeVal = autoSize ? '1' : '2';
-    updatePageCell(page.id, 'PageWidth', String(parsedW), `${parsedW} in`);
-    updatePageCell(page.id, 'PageHeight', String(parsedH), `${parsedH} in`);
-    updatePageCell(page.id, 'PaperKind', String(paperKind), String(paperKind));
-    updatePageCell(page.id, 'PrintPageOrientation', orientation === 'landscape' ? '2' : '1', orientation === 'landscape' ? '2' : '1');
-    updatePageCell(page.id, 'DrawingSizeType', '2', '2');
-    updatePageCell(page.id, 'DrawingResizeType', resizeTypeVal, resizeTypeVal);
-    updatePageCell(page.id, 'PageScale', String(preset.pageScale), `${preset.pageScale} in`);
-    updatePageCell(page.id, 'DrawingScale', String(preset.drawingScale), `${preset.drawingScale} ${preset.drawingUnit}`);
+    const resizeTypeVal = autoSize ? 1 : 2;
+    updatePageDocumentSetup(page.id, {
+      pageWidthIn: parsedW,
+      pageHeightIn: parsedH,
+      paperKind,
+      orientation: orientation === 'landscape' ? 2 : 1,
+      drawingSizeType: 2,
+      drawingResizeType: resizeTypeVal,
+      pageScaleIn: preset.pageScaleIn,
+      pageScaleFormula: preset.pageScaleFormula,
+      pageScaleUnit: preset.pageScaleUnit,
+      drawingScaleIn: preset.drawingScaleIn,
+      drawingScaleFormula: preset.drawingScaleFormula,
+      drawingScaleUnit: preset.drawingScaleUnit,
+      drawingScaleType: preset.drawingScaleType,
+    });
     updatePageCell(page.id, 'PageLeftMargin', String(Math.max(0, Number(marginL) || 0)), `${Math.max(0, Number(marginL) || 0)} in`);
     updatePageCell(page.id, 'PageRightMargin', String(Math.max(0, Number(marginR) || 0)), `${Math.max(0, Number(marginR) || 0)} in`);
     updatePageCell(page.id, 'PageTopMargin', String(Math.max(0, Number(marginT) || 0)), `${Math.max(0, Number(marginT) || 0)} in`);

@@ -12,7 +12,7 @@ import {
   applyBooleanOperation,
   type BooleanOp,
 } from '@/core/boolean/shapeOps';
-import { isDimensionShape } from '@/core/document/dimensions';
+import { getDimensionKind, isDimensionShape } from '@/core/document/dimensions';
 import {
   cloneSheet,
   createCell,
@@ -76,6 +76,11 @@ import {
   loadStencilFromBytes,
   rewriteShapeTreeFormulaRefs,
 } from '@/core/stencils/stencilManager';
+import {
+  detectPageDefaultDimensionUnit,
+  detectPageMeasurementSystem,
+  type DimensionUnitKey,
+} from '@/core/units/drawingScale';
 import { SCREEN_DPI } from '@/core/units/units';
 import type {
   ActiveTool,
@@ -92,6 +97,7 @@ import type {
   VShape,
   VStencil,
   VTextRun,
+  VisioUnit,
 } from '@/types/visio';
 
 // ---------------------------------------------------------------------------
@@ -186,6 +192,9 @@ const INHERITED_PAGE_CELLS: readonly string[] = [
   'PageRightMargin',
   'PageTopMargin',
   'PageBottomMargin',
+  'PageScale',
+  'DrawingScale',
+  'DrawingScaleType',
 ];
 
 const MAX_ACTIVITY_LOG_ENTRIES = 1500;
@@ -1329,7 +1338,13 @@ function createTemplateDocument(template: TemplateId): { doc: VDocument; selecte
         unit: 'IN',
         formula: '0.25 in',
       });
-      const doc = createDocument({ title: 'Drawing1', fileName: 'Drawing1.vsdx', pages: [page] });
+      const doc = createDocument({
+        category: 'SITE NAME',
+        title: 'SHEET NAME',
+        subject: 'FIG 0-00',
+        fileName: 'Drawing1.vsdx',
+        pages: [page],
+      });
       const titleMaster = createSheetTitleMaster();
       const infoMaster = createSheetInfoMaster();
       const { shape: titleShape } = instantiateMaster(doc, page, titleMaster, {
@@ -1364,6 +1379,23 @@ const initialStarter = createTemplateDocument('blank');
 // ---------------------------------------------------------------------------
 // Store State & Actions Interface
 // ---------------------------------------------------------------------------
+
+export interface PageDocumentSetupPatch {
+  pageWidthIn?: number;
+  pageHeightIn?: number;
+  paperKind?: number;
+  orientation?: 1 | 2;
+  drawingSizeType?: number;
+  drawingResizeType?: number;
+  pageScaleIn?: number;
+  pageScaleFormula?: string;
+  pageScaleUnit?: VisioUnit;
+  drawingScaleIn?: number;
+  drawingScaleFormula?: string;
+  drawingScaleUnit?: VisioUnit;
+  drawingScaleType?: number;
+  syncDimensionUnits?: DimensionUnitKey;
+}
 
 export interface EditorState {
   // Core Document & Selection
@@ -1471,6 +1503,7 @@ export interface EditorState {
   renamePage: (pageId: number, name: string) => void;
   setPageBackground: (pageId: number, backPageId?: number) => void;
   updatePageCell: (pageId: number, cellName: string, rawValue: string, formula?: string) => void;
+  updatePageDocumentSetup: (pageId: number, patch: PageDocumentSetupPatch) => void;
 
   // Shape Actions
   addShape: (shape: VShape, parentGroupId?: number) => void;
@@ -1670,7 +1703,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
     activeTool: 'pointer',
     activeRibbonTab: 'home',
-    activeInspectorTab: 'shapeData',
+    activeInspectorTab: 'details',
     showBackstage: false,
     showRulers: true,
     showGrid: true,
@@ -2124,6 +2157,244 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       runCmd(createSetCellCommand({ kind: 'page', pageId }, cellName, cell), pageId);
     },
 
+    updatePageDocumentSetup: (pageId, patch) => {
+      const doc = get().doc;
+      const pIdx = doc.pages.findIndex((p) => p.id === pageId);
+      if (pIdx === -1) return;
+
+      const sourcePage = doc.pages[pIdx];
+      const prevCells = structuredClone(sourcePage.sheet.cells);
+      const nextPage = structuredClone(sourcePage);
+
+      if (patch.pageWidthIn !== undefined) {
+        nextPage.sheet.cells.PageWidth = createCell('PageWidth', patch.pageWidthIn, {
+          unit: 'IN',
+          formula: `${patch.pageWidthIn} in`,
+        });
+      }
+      if (patch.pageHeightIn !== undefined) {
+        nextPage.sheet.cells.PageHeight = createCell('PageHeight', patch.pageHeightIn, {
+          unit: 'IN',
+          formula: `${patch.pageHeightIn} in`,
+        });
+      }
+      if (patch.paperKind !== undefined) {
+        nextPage.sheet.cells.PaperKind = createCell('PaperKind', patch.paperKind, {
+          unit: 'NUM',
+        });
+      }
+      if (patch.orientation !== undefined) {
+        nextPage.sheet.cells.PrintPageOrientation = createCell(
+          'PrintPageOrientation',
+          patch.orientation,
+          { unit: 'NUM' },
+        );
+      }
+      if (patch.drawingSizeType !== undefined) {
+        nextPage.sheet.cells.DrawingSizeType = createCell(
+          'DrawingSizeType',
+          patch.drawingSizeType,
+          { unit: 'NUM' },
+        );
+      }
+      if (patch.drawingResizeType !== undefined) {
+        nextPage.sheet.cells.DrawingResizeType = createCell(
+          'DrawingResizeType',
+          patch.drawingResizeType,
+          { unit: 'NUM' },
+        );
+      }
+      if (patch.pageScaleIn !== undefined) {
+        const unit = patch.pageScaleUnit ?? 'IN';
+        const formula = patch.pageScaleFormula ?? `${patch.pageScaleIn} in`;
+        nextPage.sheet.cells.PageScale = createCell('PageScale', patch.pageScaleIn, {
+          unit,
+          formula,
+          numericValue: patch.pageScaleIn,
+        });
+      }
+      if (patch.drawingScaleIn !== undefined) {
+        const unit = patch.drawingScaleUnit ?? 'IN';
+        const formula = patch.drawingScaleFormula ?? `${patch.drawingScaleIn} in`;
+        nextPage.sheet.cells.DrawingScale = createCell('DrawingScale', patch.drawingScaleIn, {
+          unit,
+          formula,
+          numericValue: patch.drawingScaleIn,
+        });
+      }
+      if (patch.drawingScaleType !== undefined) {
+        nextPage.sheet.cells.DrawingScaleType = createCell(
+          'DrawingScaleType',
+          patch.drawingScaleType,
+          { unit: 'NUM' },
+        );
+      }
+
+      const prevDimensionUnits: Array<{
+        shapeId: number;
+        hadPropertySection: boolean;
+        prevRow: VRow | undefined;
+      }> = [];
+
+      if (patch.syncDimensionUnits !== undefined) {
+        const unitValue = patch.syncDimensionUnits;
+        const unitFormula = `"${unitValue}"`;
+        const syncTree = (shapes: VShape[]): void => {
+          for (const s of shapes) {
+            if (isDimensionShape(s) && getDimensionKind(s) !== 'angle') {
+              const hadPropertySection = s.sheet.sections.Property !== undefined;
+              const existingSection = s.sheet.sections.Property ?? {
+                name: 'Property',
+                cells: {},
+                rows: [],
+              };
+              const rowIdx = existingSection.rows.findIndex(
+                (r) => r.del !== true && r.name === 'Units',
+              );
+              const prevRow =
+                rowIdx >= 0 ? structuredClone(existingSection.rows[rowIdx]) : undefined;
+              prevDimensionUnits.push({
+                shapeId: s.id,
+                hadPropertySection,
+                prevRow,
+              });
+
+              const valueCell = createCell('Value', unitValue, {
+                unit: 'STR',
+                formula: unitFormula,
+              });
+
+              if (rowIdx >= 0) {
+                existingSection.rows[rowIdx] = {
+                  ...existingSection.rows[rowIdx],
+                  cells: {
+                    ...existingSection.rows[rowIdx].cells,
+                    Value: valueCell,
+                  },
+                };
+              } else {
+                existingSection.rows.push({
+                  index: existingSection.rows.length + 1,
+                  name: 'Units',
+                  type: 'Row',
+                  cells: {
+                    Label: createCell('Label', 'Units', { unit: 'STR' }),
+                    Type: createCell('Type', 1, { unit: 'NUM' }),
+                    Format: createCell('Format', 'in;ft;ft-in;mm;cm;m', { unit: 'STR' }),
+                    Value: valueCell,
+                  },
+                });
+              }
+              s.sheet.sections.Property = existingSection;
+            }
+            if (s.shapes.length > 0) {
+              syncTree(s.shapes);
+            }
+          }
+        };
+        syncTree(nextPage.shapes);
+      }
+
+      const appliedCells = structuredClone(nextPage.sheet.cells);
+      const nextDimensionUnits = patch.syncDimensionUnits;
+
+      const cmd: Command<VDocument> = {
+        label: 'Update Document Setup',
+        execute(d) {
+          const i = d.pages.findIndex((p) => p.id === pageId);
+          if (i === -1) return d;
+          const pages = d.pages.slice();
+          const updatedPage = structuredClone(d.pages[i]);
+          updatedPage.sheet.cells = structuredClone(appliedCells);
+
+          if (nextDimensionUnits !== undefined) {
+            const unitFormula = `"${nextDimensionUnits}"`;
+            const applyTree = (shapes: VShape[]): void => {
+              for (const s of shapes) {
+                if (isDimensionShape(s) && getDimensionKind(s) !== 'angle') {
+                  const section = s.sheet.sections.Property ?? {
+                    name: 'Property',
+                    cells: {},
+                    rows: [],
+                  };
+                  const rowIdx = section.rows.findIndex(
+                    (r) => r.del !== true && r.name === 'Units',
+                  );
+                  const valueCell = createCell('Value', nextDimensionUnits, {
+                    unit: 'STR',
+                    formula: unitFormula,
+                  });
+                  if (rowIdx >= 0) {
+                    section.rows[rowIdx] = {
+                      ...section.rows[rowIdx],
+                      cells: {
+                        ...section.rows[rowIdx].cells,
+                        Value: valueCell,
+                      },
+                    };
+                  } else {
+                    section.rows.push({
+                      index: section.rows.length + 1,
+                      name: 'Units',
+                      type: 'Row',
+                      cells: {
+                        Label: createCell('Label', 'Units', { unit: 'STR' }),
+                        Type: createCell('Type', 1, { unit: 'NUM' }),
+                        Format: createCell('Format', 'in;ft;ft-in;mm;cm;m', { unit: 'STR' }),
+                        Value: valueCell,
+                      },
+                    });
+                  }
+                  s.sheet.sections.Property = section;
+                }
+                if (s.shapes.length > 0) {
+                  applyTree(s.shapes);
+                }
+              }
+            };
+            applyTree(updatedPage.shapes);
+          }
+
+          pages[i] = updatedPage;
+          return { ...d, pages };
+        },
+        undo(d) {
+          const i = d.pages.findIndex((p) => p.id === pageId);
+          if (i === -1) return d;
+          const pages = d.pages.slice();
+          const revertedPage = structuredClone(d.pages[i]);
+          revertedPage.sheet.cells = structuredClone(prevCells);
+
+          for (const snap of prevDimensionUnits) {
+            const target = findShapeRecursive(revertedPage.shapes, snap.shapeId);
+            if (!target) continue;
+            if (!snap.hadPropertySection) {
+              delete target.sheet.sections.Property;
+              continue;
+            }
+            const section = target.sheet.sections.Property;
+            if (!section) continue;
+            const rowIdx = section.rows.findIndex((r) => r.del !== true && r.name === 'Units');
+            if (snap.prevRow) {
+              if (rowIdx >= 0) {
+                section.rows[rowIdx] = structuredClone(snap.prevRow);
+              } else {
+                section.rows.push(structuredClone(snap.prevRow));
+              }
+            } else if (rowIdx >= 0) {
+              section.rows.splice(rowIdx, 1);
+            }
+          }
+
+          pages[i] = revertedPage;
+          return { ...d, pages };
+        },
+      };
+
+      const nextDoc = commandStack.execute(cmd, doc);
+      commitDoc(nextDoc, pageId);
+    },
+
     // -----------------------------------------------------------------------
     // Shapes
     // -----------------------------------------------------------------------
@@ -2177,6 +2448,54 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         }
       };
       propagateMasterId(shape, registeredMaster.id);
+
+      if (isDimensionShape(shape) && getDimensionKind(shape) !== 'angle') {
+        const pageScale = page.sheet.cells.PageScale?.numericValue ?? 1;
+        const drawingScale = page.sheet.cells.DrawingScale?.numericValue ?? 1;
+        const ratio =
+          Number.isFinite(pageScale) && Math.abs(pageScale) > 1e-6 && Number.isFinite(drawingScale)
+            ? drawingScale / pageScale
+            : 1;
+        const isMetric = detectPageMeasurementSystem(page) === 'metric';
+        const isScaled = Math.abs(ratio - 1) > 1e-4;
+        if (isMetric || isScaled) {
+          const pageUnit = detectPageDefaultDimensionUnit(page);
+          const propSection = shape.sheet.sections.Property ?? {
+            name: 'Property',
+            cells: {},
+            rows: [],
+          };
+          const unitsIdx = propSection.rows.findIndex(
+            (r) => r.del !== true && r.name === 'Units',
+          );
+          const valueCell = createCell('Value', pageUnit, {
+            unit: 'STR',
+            formula: `"${pageUnit}"`,
+          });
+          if (unitsIdx >= 0) {
+            propSection.rows[unitsIdx] = {
+              ...propSection.rows[unitsIdx],
+              cells: {
+                ...propSection.rows[unitsIdx].cells,
+                Value: valueCell,
+              },
+            };
+          } else {
+            propSection.rows.push({
+              index: propSection.rows.length + 1,
+              name: 'Units',
+              type: 'Row',
+              cells: {
+                Label: createCell('Label', 'Units', { unit: 'STR' }),
+                Type: createCell('Type', 1, { unit: 'NUM' }),
+                Format: createCell('Format', 'in;ft;ft-in;mm;cm;m', { unit: 'STR' }),
+                Value: valueCell,
+              },
+            });
+          }
+          shape.sheet.sections.Property = propSection;
+        }
+      }
 
       const cmd: Command<VDocument> = {
         label: `Drop ${master.name}`,
@@ -5381,6 +5700,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         panX: 0,
         panY: 0,
         zoom: template === 'blank' ? 0.7 : 0.9,
+        activeInspectorTab: 'details',
         showBackstage: false,
         statusMessage: `Created new ${template} drawing.`,
         ...syncHistory(),
@@ -5501,6 +5821,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           activityLog: appendActivityLog(state.activityLog, logEntries),
           legacyUpgradePrompt: isLegacy,
           hasUnsavedChanges: false,
+          activeInspectorTab: 'details',
           showBackstage: false,
           panX: 0,
           panY: 0,

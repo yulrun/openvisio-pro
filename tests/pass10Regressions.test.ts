@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { formatDimensionMeasurement } from '@/core/document/dimensions';
 import { createCell, createDocument, createPage, createShape } from '@/core/document/factory';
 import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { buildShapeTextLayout } from '@/core/formats/print/pdfExport';
@@ -14,6 +15,7 @@ import {
 } from '@/core/shapesheet/richText';
 import { createSheetInfoMaster, createSheetTitleMaster } from '@/core/stencils/sheetBasicsMasters';
 import { instantiateMaster } from '@/core/stencils/stencilManager';
+import { DRAWING_SCALE_PRESETS, detectPageRulerSpec } from '@/core/units/drawingScale';
 import { useEditorStore } from '@/store/useEditorStore';
 
 describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrapping & AutoSave', () => {
@@ -211,5 +213,106 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     expect(formatAutoSaveFileName('Diagram1 [AutoSave].vsdx')).toBe('Diagram1 [AutoSave].vsdx');
     expect(formatAutoSaveFileName('diagram1 [autosave].vsd', 'vsdx')).toBe('diagram1 [autosave].vsdx');
     expect(formatAutoSaveFileName('')).toBe('Drawing1 [AutoSave].vsdx');
+  });
+
+  it('auto-selects Details tab on new/open and sets default SITE NAME / SHEET NAME / FIG 0-00', async () => {
+    const store = useEditorStore.getState();
+    store.setActiveInspectorTab('formatShape');
+    store.newDocument('blank');
+
+    const blank = useEditorStore.getState();
+    expect(blank.activeInspectorTab).toBe('details');
+    expect(blank.doc.metadata.category).toBe('SITE NAME');
+    expect(blank.doc.metadata.title).toBe('SHEET NAME');
+    expect(blank.doc.metadata.subject).toBe('FIG 0-00');
+
+    const infoGroup = blank.doc.pages[0].shapes.find((s) => s.type === 'Group' && s.shapes.length === 1);
+    const fields = infoGroup?.shapes[0]?.sheet.sections.Field?.rows ?? [];
+    expect(fields.find((r) => r.index === 0)?.cells.Value?.value).toBe('SITE NAME');
+    expect(fields.find((r) => r.index === 1)?.cells.Value?.value).toBe('SHEET NAME');
+    expect(fields.find((r) => r.index === 2)?.cells.Value?.value).toBe('FIG 0-00');
+
+    const bytes = await blank.saveDocumentBytes('vsdx');
+    store.setActiveInspectorTab('panZoom');
+    await store.openFileBytes(bytes, 'Reopened.vsdx');
+    expect(useEditorStore.getState().activeInspectorTab).toBe('details');
+  });
+
+  it('updates dimensions and rulers live for Document Setup orientation, size, Imperial scale & Metric UoM', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+
+    const dimStencil = useEditorStore.getState().stencils.find((s) => s.id === 'builtin-dimensioning')!;
+    const horizMaster = dimStencil.masters.find((m) => m.name === 'Horizontal Dimension')!;
+    const dim = store.dropMaster(horizMaster, 5, 5)!;
+    // Set exact 2-inch horizontal span
+    store.updateConnectorEndpoint(dim.id, 'begin', { x: 4, y: 5 });
+    store.updateConnectorEndpoint(dim.id, 'end', { x: 6, y: 5 });
+
+    const pageId = useEditorStore.getState().activePageId;
+
+    // Flip to Portrait 11x17
+    store.updatePageDocumentSetup(pageId, {
+      pageWidthIn: 11,
+      pageHeightIn: 17,
+      paperKind: resolvePaperKindForSize('tabloid', 'portrait'),
+      orientation: 1,
+      drawingSizeType: 2,
+    });
+    let page = useEditorStore.getState().doc.pages[0];
+    expect(page.sheet.cells.PageWidth?.numericValue).toBeCloseTo(11, 4);
+    expect(page.sheet.cells.PageHeight?.numericValue).toBeCloseTo(17, 4);
+    expect(page.sheet.cells.PaperKind?.numericValue).toBe(3);
+
+    // Apply Imperial 1" = 1' scale -> 2" measures 2' 0"
+    const imp1to12 = DRAWING_SCALE_PRESETS.find((p) => p.id === '1in=1ft')!;
+    store.updatePageDocumentSetup(pageId, {
+      pageScaleIn: imp1to12.pageScaleIn,
+      pageScaleFormula: imp1to12.pageScaleFormula,
+      pageScaleUnit: imp1to12.pageScaleUnit,
+      drawingScaleIn: imp1to12.drawingScaleIn,
+      drawingScaleFormula: imp1to12.drawingScaleFormula,
+      drawingScaleUnit: imp1to12.drawingScaleUnit,
+      drawingScaleType: imp1to12.drawingScaleType,
+      syncDimensionUnits: imp1to12.defaultDimensionUnit,
+    });
+    page = useEditorStore.getState().doc.pages[0];
+    let dimShape = page.shapes.find((s) => s.id === dim.id)!;
+    expect(detectPageRulerSpec(page).label).toBe('ft');
+    expect(formatDimensionMeasurement(useEditorStore.getState().doc, page, dimShape)).toMatch(/2'/);
+
+    // Switch to Metric 1:1 (cm) -> 2" = 5.08 cm
+    const metric1to1 = DRAWING_SCALE_PRESETS.find((p) => p.id === '1:1-metric')!;
+    store.updatePageDocumentSetup(pageId, {
+      pageScaleIn: metric1to1.pageScaleIn,
+      pageScaleFormula: metric1to1.pageScaleFormula,
+      pageScaleUnit: metric1to1.pageScaleUnit,
+      drawingScaleIn: metric1to1.drawingScaleIn,
+      drawingScaleFormula: metric1to1.drawingScaleFormula,
+      drawingScaleUnit: metric1to1.drawingScaleUnit,
+      drawingScaleType: metric1to1.drawingScaleType,
+      syncDimensionUnits: metric1to1.defaultDimensionUnit,
+    });
+    page = useEditorStore.getState().doc.pages[0];
+    dimShape = page.shapes.find((s) => s.id === dim.id)!;
+    expect(detectPageRulerSpec(page).label).toBe('cm');
+    expect(formatDimensionMeasurement(useEditorStore.getState().doc, page, dimShape)).toBe('5.08 cm');
+
+    // Switch to Metric 1:100 (m) -> 2" * 100 = 5.08 m
+    const metric1to100 = DRAWING_SCALE_PRESETS.find((p) => p.id === '1:100')!;
+    store.updatePageDocumentSetup(pageId, {
+      pageScaleIn: metric1to100.pageScaleIn,
+      pageScaleFormula: metric1to100.pageScaleFormula,
+      pageScaleUnit: metric1to100.pageScaleUnit,
+      drawingScaleIn: metric1to100.drawingScaleIn,
+      drawingScaleFormula: metric1to100.drawingScaleFormula,
+      drawingScaleUnit: metric1to100.drawingScaleUnit,
+      drawingScaleType: metric1to100.drawingScaleType,
+      syncDimensionUnits: metric1to100.defaultDimensionUnit,
+    });
+    page = useEditorStore.getState().doc.pages[0];
+    dimShape = page.shapes.find((s) => s.id === dim.id)!;
+    expect(detectPageRulerSpec(page).label).toBe('m');
+    expect(formatDimensionMeasurement(useEditorStore.getState().doc, page, dimShape)).toBe('5.08 m');
   });
 });

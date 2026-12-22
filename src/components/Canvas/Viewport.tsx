@@ -70,6 +70,7 @@ import {
   collectShapeActionGroups,
   type ShapeActionGroup,
 } from '@/core/shapesheet/shapeActions';
+import { detectPageRulerSpec } from '@/core/units/drawingScale';
 import {
   computeDynamicGrid,
   SCREEN_DPI,
@@ -3400,7 +3401,9 @@ export function Viewport() {
   // -------------------------------------------------------------------------
 
   const scaleFactor = drawingScale / pageScale;
-  const pxPerScaleUnit = (SCREEN_DPI * zoom) / (scaleFactor > 0 ? scaleFactor : 1);
+  const rulerSpec = detectPageRulerSpec(page);
+  const pxPerScaleUnit =
+    SCREEN_DPI * zoom * (rulerSpec.inchesPerUnit / (scaleFactor > 0 ? scaleFactor : 1));
   const tickStep = chooseNiceStep(pxPerScaleUnit);
 
   const topTicks = useMemo(() => {
@@ -3470,7 +3473,7 @@ export function Viewport() {
           ? 'text'
           : 'default';
 
-  const unitLabel = scaleFactor !== 1 ? 'ft' : 'in';
+  const unitLabel = rulerSpec.label;
 
   return (
     <div
