@@ -89,6 +89,7 @@ export interface SelectionOverlayProps {
     shapeId: number,
     mode: 'handle' | 'label',
   ) => void;
+  onDoubleClickShape?: (shapeId: number) => void;
 }
 
 const RESIZE_CURSORS: Record<ResizeHandleId, string> = {
@@ -138,6 +139,7 @@ function SelectionOverlayImpl({
   onStartConnectorSegment,
   onStartControlHandle,
   onStartConnectorTextDrag,
+  onDoubleClickShape,
 }: SelectionOverlayProps) {
   const pageHeight = page.sheet.cells.PageHeight?.numericValue ?? 11;
   const toScreen = (pt: Point2D) => visioToScreen(pt.x, pt.y, pageHeight, zoom);
@@ -343,7 +345,7 @@ function SelectionOverlayImpl({
       const textAngleDeg = textAnchor ? -(textAnchor.angleRad * 180) / Math.PI : 0;
 
       return (
-        <g key={`sel-conn-${shape.id}`}>
+        <g key={`sel-conn-${shape.id}`} data-shape-id={shape.id}>
           {parentOutline}
 
           {/* Draggable Connector Text Label Box & Yellow Diamond Handle */}
@@ -378,6 +380,10 @@ function SelectionOverlayImpl({
                       if (e.button !== 0) return;
                       e.stopPropagation();
                       onStartConnectorTextDrag(e, shape.id, 'label');
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onDoubleClickShape?.(shape.id);
                     }}
                   >
                     <title>Drag to move label; double-click to edit text</title>
@@ -435,8 +441,9 @@ function SelectionOverlayImpl({
               };
 
               return (
-                <g key={`seg-${shape.id}-${idx}`}>
+                <g key={`seg-${shape.id}-${idx}`} data-shape-id={shape.id}>
                   <line
+                    data-shape-id={shape.id}
                     x1={sa.x}
                     y1={sa.y}
                     x2={sb.x}
@@ -446,8 +453,13 @@ function SelectionOverlayImpl({
                     strokeLinecap="round"
                     style={{ cursor }}
                     onPointerDown={handlePointerDown}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onDoubleClickShape?.(shape.id);
+                    }}
                   />
                   <rect
+                    data-shape-id={shape.id}
                     x={midX - pillW * 0.5}
                     y={midY - pillH * 0.5}
                     width={pillW}
@@ -458,8 +470,12 @@ function SelectionOverlayImpl({
                     strokeWidth={1.5}
                     style={{ cursor }}
                     onPointerDown={handlePointerDown}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onDoubleClickShape?.(shape.id);
+                    }}
                   >
-                    <title>Drag to move {orientation} segment</title>
+                    <title>Drag to move {orientation} segment; double-click to edit text</title>
                   </rect>
                 </g>
               );

@@ -580,9 +580,9 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
       { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050', lineF: 'RGB(0,176,80)', fillF: 'RGB(235,241,223)' },
       { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0', lineF: 'RGB(0,112,192)', fillF: 'RGB(198,216,240)' },
       { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000', lineF: 'RGB(255,0,0)', fillF: 'RGB(242,220,218)' },
-      { label: 'Outside Agency', fill: '#F8E4D1', line: '#996633', text: '#996633', lineF: 'RGB(153,102,51)', fillF: 'RGB(248,228,209)' },
+      { label: 'Outside Agency', fill: '#EAE0D6', line: '#996633', text: '#996633', lineF: 'RGB(153,102,51)', fillF: 'RGB(234,224,214)' },
       { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0', lineF: 'RGB(142,48,160)', fillF: 'RGB(238,234,242)' },
-      { label: 'Modified', fill: '#FFCCFF', line: '#FF33CC', text: '#FF33CC', lineF: 'RGB(255,51,204)', fillF: 'RGB(255,204,255)' },
+      { label: 'Modified', fill: '#FBE8F7', line: '#FF33CC', text: '#FF33CC', lineF: 'RGB(255,51,204)', fillF: 'RGB(251,232,247)' },
     ];
 
     const findShape = (id: number) => {

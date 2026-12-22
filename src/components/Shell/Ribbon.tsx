@@ -156,14 +156,14 @@ const VISIO_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#B91C1C', label: 'Alert Red' },
 ];
 
-const QUICK_STYLES: ReadonlyArray<{ label: string; fill: string; line: string; text: string; tooltip: string }> = [
-  { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000', tooltip: 'Default — Lines & Text: Black, Fill: White' },
-  { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050', tooltip: 'Installing — Lines & Text: RGB(0,176,80), Fill: RGB(235,241,223)' },
-  { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0', tooltip: 'Verification — Lines & Text: RGB(0,112,192), Fill: RGB(198,216,240)' },
-  { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000', tooltip: 'Removal — Lines & Text: RGB(255,0,0), Fill: RGB(242,220,218)' },
-  { label: 'Outside Agency', fill: '#F8E4D1', line: '#996633', text: '#996633', tooltip: 'Outside Agency — Lines & Text: RGB(153,102,51), Fill: RGB(248,228,209)' },
-  { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0', tooltip: 'Future — Lines & Text: RGB(142,48,160), Fill: RGB(238,234,242)' },
-  { label: 'Modified', fill: '#FFCCFF', line: '#FF33CC', text: '#FF33CC', tooltip: 'Modified — Lines & Text: RGB(255,51,204), Fill: RGB(255,204,255)' },
+const QUICK_STYLES: ReadonlyArray<{ label: string; fill: string; line: string; text: string }> = [
+  { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000' },
+  { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050' },
+  { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0' },
+  { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000' },
+  { label: 'Outside Agency', fill: '#EAE0D6', line: '#996633', text: '#996633' },
+  { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0' },
+  { label: 'Modified', fill: '#FBE8F7', line: '#FF33CC', text: '#FF33CC' },
 ];
 
 const FONT_SIZES_PT: readonly number[] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -1957,7 +1957,7 @@ export function Ribbon() {
                       key={swatch.label}
                       type="button"
                       disabled={!hasSelection}
-                      title={swatch.tooltip}
+                      title={swatch.label}
                       aria-label={swatch.label}
                       onClick={() =>
                         applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
@@ -2284,7 +2284,7 @@ export function Ribbon() {
                     key={swatch.label}
                     type="button"
                     disabled={!hasSelection}
-                    title={swatch.tooltip}
+                    title={swatch.label}
                     aria-label={swatch.label}
                     onClick={() =>
                       applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)

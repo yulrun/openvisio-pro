@@ -210,7 +210,7 @@ type InteractionState =
     }
   | {
       kind: 'drawShape';
-      tool: 'rectangle' | 'ellipse' | 'line' | 'arc';
+      tool: 'rectangle' | 'ellipse' | 'line' | 'arc' | 'text';
       start: Point2D;
       current: Point2D;
       startGlue?: GlueTarget | null;
@@ -623,6 +623,7 @@ export function Viewport() {
   const topRulerRef = useRef<SVGSVGElement>(null);
   const leftRulerRef = useRef<SVGSVGElement>(null);
   const interactionRef = useRef<InteractionState | null>(null);
+  const pendingNewTextShapeIdRef = useRef<number | null>(null);
   const cursorRafRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<Point2D | null>(null);
   const zoomAnchorRef = useRef<{
@@ -642,7 +643,7 @@ export function Viewport() {
     end: Point2D;
   } | null>(null);
   const [drawShapePreview, setDrawShapePreview] = useState<{
-    tool: 'rectangle' | 'ellipse' | 'line' | 'arc';
+    tool: 'rectangle' | 'ellipse' | 'line' | 'arc' | 'text';
     start: Point2D;
     current: Point2D;
   } | null>(null);
@@ -1016,6 +1017,33 @@ export function Viewport() {
       for (const c of candidates) {
         if (!c.hollow || isPointNearShapeBorder(visioPt, c.chain, doc, tol)) {
           return c.chain;
+        }
+      }
+
+      // Fallback: check distance to routed connector polyline segments (straight, orthogonal, curved)
+      const distToSegment = (p: Point2D, a: Point2D, b: Point2D): number => {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+        return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+      };
+      for (const [connId, route] of connectorRoutes) {
+        const pts = route.waypoints;
+        if (pts.length < 2) continue;
+        let hitRoute = false;
+        for (let i = 0; i < pts.length - 1; i += 1) {
+          if (distToSegment(visioPt, pts[i], pts[i + 1]) <= tol) {
+            hitRoute = true;
+            break;
+          }
+        }
+        if (hitRoute) {
+          const chain = findShapeChain(page.shapes, connId);
+          if (chain && isChainSelectable(chain)) {
+            return chain;
+          }
         }
       }
 
@@ -1638,6 +1666,7 @@ export function Viewport() {
               updateConnectorEndpoint(id, 'end', state.current, state.currentGlue);
             }
             commitTransaction();
+            setActiveTool('pointer');
           }
           break;
         }
@@ -1649,6 +1678,33 @@ export function Viewport() {
           const dx = state.current.x - state.start.x;
           const dy = state.current.y - state.start.y;
           const dist = Math.hypot(dx, dy);
+
+          if (state.tool === 'text') {
+            if (Math.abs(dx) < 0.15 && Math.abs(dy) < 0.15) break;
+            const w = Math.max(0.4, Math.abs(dx));
+            const h = Math.max(0.25, Math.abs(dy));
+            const pinX = (state.start.x + state.current.x) * 0.5;
+            const pinY = (state.start.y + state.current.y) * 0.5;
+            const textBox = createShape({
+              id,
+              name: `Text.${id}`,
+              pinX,
+              pinY,
+              width: w,
+              height: h,
+              text: '',
+              cells: {
+                FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
+                LinePattern: createCell('LinePattern', 0, { unit: 'NUM' }),
+              },
+            });
+            pendingNewTextShapeIdRef.current = id;
+            addShape(textBox);
+            setEditingTextShapeId(id);
+            setActiveTool('pointer');
+            break;
+          }
+
           if (dist < 0.08) break;
 
           if (state.tool === 'rectangle' || state.tool === 'ellipse') {
@@ -1669,6 +1725,7 @@ export function Viewport() {
               geometry: state.tool === 'rectangle' ? 'rect' : 'ellipse',
             });
             addShape(shape);
+            setActiveTool('pointer');
           } else if (state.tool === 'line') {
             // Non-dynamic 1-D straight line connector that snaps & glues to connection points
             const lineShape = createConnectorShape({
@@ -1701,6 +1758,7 @@ export function Viewport() {
               updateConnectorEndpoint(id, 'end', state.current, state.currentGlue);
             }
             commitTransaction();
+            setActiveTool('pointer');
           } else if (state.tool === 'arc') {
             const angle = Math.atan2(dy, dx);
             const pinX = (state.start.x + state.current.x) * 0.5;
@@ -1753,6 +1811,7 @@ export function Viewport() {
               sections: { 'Geometry:0': arcSection },
             });
             addShape(shape);
+            setActiveTool('pointer');
           }
           break;
         }
@@ -1810,6 +1869,7 @@ export function Viewport() {
             },
           });
           addShape(shape);
+          setActiveTool('pointer');
           break;
         }
 
@@ -2018,23 +2078,21 @@ export function Viewport() {
       if (hitId !== null) {
         selectShapes([hitId]);
         setEditingTextShapeId(hitId);
+        setActiveTool('pointer');
       } else {
-        const id = getNextShapeId(page);
-        const textBox = createShape({
-          id,
-          name: `Text.${id}`,
-          pinX: visioPt.x,
-          pinY: visioPt.y,
-          width: 1.6,
-          height: 0.45,
-          text: '',
-          cells: {
-            FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
-            LinePattern: createCell('LinePattern', 0, { unit: 'NUM' }),
-          },
+        const snapped = snapPoint(visioPt, page.shapes, {
+          ...snapOptions,
+          guides,
+          snapConnectionPoints: false,
+          gridSpacing: gridSpacingIn,
         });
-        addShape(textBox);
-        setEditingTextShapeId(id);
+        interactionRef.current = {
+          kind: 'drawShape',
+          tool: 'text',
+          start: snapped.point,
+          current: snapped.point,
+        };
+        setDrawShapePreview({ tool: 'text', start: snapped.point, current: snapped.point });
       }
       return;
     }
@@ -2064,6 +2122,7 @@ export function Viewport() {
             rowName: `Row_${nextIndex}`,
           });
           setStatusMessage('Added connection point.');
+          setActiveTool('pointer');
         }
       } else {
         selectConnectionPoint(null);
@@ -3160,6 +3219,7 @@ export function Viewport() {
           }),
         );
       } else if (kind === 'textbox') {
+        pendingNewTextShapeIdRef.current = id;
         addShape(
           createShape({
             id,
@@ -3944,6 +4004,21 @@ export function Viewport() {
                     pageH,
                     zoom,
                   );
+                  if (drawShapePreview.tool === 'text') {
+                    return (
+                      <rect
+                        x={Math.min(p1.x, p2.x)}
+                        y={Math.min(p1.y, p2.y)}
+                        width={Math.abs(p2.x - p1.x)}
+                        height={Math.abs(p2.y - p1.y)}
+                        fill="rgba(43, 87, 154, 0.06)"
+                        stroke="#2B579A"
+                        strokeWidth={1.25}
+                        strokeDasharray="4 3"
+                        pointerEvents="none"
+                      />
+                    );
+                  }
                   if (drawShapePreview.tool === 'rectangle') {
                     return (
                       <rect
@@ -4041,6 +4116,10 @@ export function Viewport() {
                 onStartConnectorSegment={handleStartConnectorSegment}
                 onStartControlHandle={handleStartControlHandle}
                 onStartConnectorTextDrag={handleStartConnectorTextDrag}
+                onDoubleClickShape={(shapeId) => {
+                  selectShapes([shapeId]);
+                  setEditingTextShapeId(shapeId);
+                }}
               />
             </svg>
 
@@ -4055,16 +4134,58 @@ export function Viewport() {
                 viewportWidthPx={widthPx}
                 viewportHeightPx={heightPx}
                 onCommit={(shapeId, text) => {
-                  updateShapeText(shapeId, text);
+                  const isEmptyNew =
+                    pendingNewTextShapeIdRef.current === shapeId && text.trim().length === 0;
+                  if (pendingNewTextShapeIdRef.current === shapeId) {
+                    pendingNewTextShapeIdRef.current = null;
+                  }
+                  if (isEmptyNew) {
+                    const st = useEditorStore.getState();
+                    if (st.undoLabel?.startsWith('Add Shape')) {
+                      st.undo();
+                    } else {
+                      st.selectShapes([shapeId]);
+                      st.deleteSelectedShapes();
+                    }
+                  } else {
+                    updateShapeText(shapeId, text);
+                  }
                   setActiveTextSelection(null);
                   setEditingTextShapeId(null);
                 }}
                 onCommitRuns={(shapeId, runs) => {
-                  updateShapeRichText(shapeId, runs);
+                  const plain = runs.map((r) => r.text).join('');
+                  const isEmptyNew =
+                    pendingNewTextShapeIdRef.current === shapeId && plain.trim().length === 0;
+                  if (pendingNewTextShapeIdRef.current === shapeId) {
+                    pendingNewTextShapeIdRef.current = null;
+                  }
+                  if (isEmptyNew) {
+                    const st = useEditorStore.getState();
+                    if (st.undoLabel?.startsWith('Add Shape')) {
+                      st.undo();
+                    } else {
+                      st.selectShapes([shapeId]);
+                      st.deleteSelectedShapes();
+                    }
+                  } else {
+                    updateShapeRichText(shapeId, runs);
+                  }
                   setActiveTextSelection(null);
                   setEditingTextShapeId(null);
                 }}
                 onCancel={() => {
+                  const pendingId = pendingNewTextShapeIdRef.current;
+                  if (pendingId !== null && pendingId === editingTextShapeId) {
+                    pendingNewTextShapeIdRef.current = null;
+                    const st = useEditorStore.getState();
+                    if (st.undoLabel?.startsWith('Add Shape')) {
+                      st.undo();
+                    } else {
+                      st.selectShapes([pendingId]);
+                      st.deleteSelectedShapes();
+                    }
+                  }
                   setActiveTextSelection(null);
                   setEditingTextShapeId(null);
                 }}
