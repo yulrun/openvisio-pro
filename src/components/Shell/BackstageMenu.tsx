@@ -27,6 +27,7 @@ import {
   exportPageToPngDataUrl,
   renderPageToSvgString,
 } from '@/core/formats/print/pdfExport';
+import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import type { VsdxOutputFormat } from '@/core/formats/vsdx/writer';
 import {
   useEditorStore,
@@ -350,7 +351,7 @@ export function BackstageMenu() {
   const handlePrintPreview = () => {
     setShowBackstage(false);
     setTimeout(() => {
-      window.print();
+      triggerBrowserPrint();
     }, 60);
   };
 

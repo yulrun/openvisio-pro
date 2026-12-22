@@ -2400,7 +2400,7 @@ export function Viewport() {
   // Context Menus (Guide, Connector, 2-D Shape/Group, Empty Page)
   // -------------------------------------------------------------------------
 
-  const ensureInspectorTab = (tab: 'formatShape' | 'shapeData') => {
+  const ensureInspectorTab = (tab: 'formatShape' | 'shapeDetails') => {
     if (!useEditorStore.getState().showInspectorPane) {
       toggleViewOption('showInspectorPane');
     }
@@ -2636,7 +2636,7 @@ export function Viewport() {
             id: 'shape-data',
             label: 'Shape Data...',
             icon: <Database size={12} />,
-            onSelect: () => ensureInspectorTab('shapeData'),
+            onSelect: () => ensureInspectorTab('shapeDetails'),
           },
           {
             id: 'show-shapesheet',
@@ -3006,7 +3006,7 @@ export function Viewport() {
           id: 'shape-data',
           label: 'Shape Data...',
           icon: <Database size={12} />,
-          onSelect: () => ensureInspectorTab('shapeData'),
+          onSelect: () => ensureInspectorTab('shapeDetails'),
         },
         {
           id: 'show-shapesheet',

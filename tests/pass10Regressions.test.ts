@@ -359,4 +359,126 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     expect(useEditorStore.getState().doc.pages).toHaveLength(1);
     expect(getFieldVal(0, 4)).toBe('1');
   });
+
+  it('moves Sheet Info to bottom-left and rotates 90 deg CW in Portrait, returning to bottom-right in Landscape', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+    const pageId = useEditorStore.getState().activePageId;
+
+    const getInfoGroup = () => {
+      const p = useEditorStore.getState().doc.pages[0];
+      return p.shapes.find((s) => s.type === 'Group' && s.shapes.length === 1)!;
+    };
+
+    // Landscape 17 x 11: bottom-right, unrotated (0 rad)
+    let info = getInfoGroup();
+    let w = info.sheet.cells.Width?.numericValue ?? 0;
+    let h = info.sheet.cells.Height?.numericValue ?? 0;
+    expect(info.sheet.cells.PinX?.numericValue).toBeCloseTo(17 - w / 2, 4);
+    expect(info.sheet.cells.PinY?.numericValue).toBeCloseTo(h / 2, 4);
+    expect(info.sheet.cells.Angle?.numericValue ?? 0).toBeCloseTo(0, 4);
+
+    // Print tiling reports exact Landscape Tabloid paper dimensions
+    let plan = computePrintTiles(useEditorStore.getState().doc.pages[0]);
+    expect(plan.paperWidth).toBeCloseTo(17, 4);
+    expect(plan.paperHeight).toBeCloseTo(11, 4);
+
+    // Switch to Portrait 11 x 17: bottom-left, rotated 90 deg CW (-PI/2 rad)
+    store.updatePageDocumentSetup(pageId, {
+      pageWidthIn: 11,
+      pageHeightIn: 17,
+      paperKind: resolvePaperKindForSize('tabloid', 'portrait'),
+      orientation: 1,
+      drawingSizeType: 2,
+    });
+    info = getInfoGroup();
+    w = info.sheet.cells.Width?.numericValue ?? 0;
+    h = info.sheet.cells.Height?.numericValue ?? 0;
+    expect(info.sheet.cells.PinX?.numericValue).toBeCloseTo(h / 2, 4);
+    expect(info.sheet.cells.PinY?.numericValue).toBeCloseTo(w / 2, 4);
+    expect(info.sheet.cells.Angle?.numericValue).toBeCloseTo(-Math.PI / 2, 4);
+
+    plan = computePrintTiles(useEditorStore.getState().doc.pages[0]);
+    expect(plan.paperWidth).toBeCloseTo(11, 4);
+    expect(plan.paperHeight).toBeCloseTo(17, 4);
+
+    // Switch back to Landscape 17 x 11: restored to bottom-right, 0 rad
+    store.updatePageDocumentSetup(pageId, {
+      pageWidthIn: 17,
+      pageHeightIn: 11,
+      paperKind: resolvePaperKindForSize('tabloid', 'landscape'),
+      orientation: 2,
+      drawingSizeType: 2,
+    });
+    info = getInfoGroup();
+    expect(info.sheet.cells.PinX?.numericValue).toBeCloseTo(17 - w / 2, 4);
+    expect(info.sheet.cells.PinY?.numericValue).toBeCloseTo(h / 2, 4);
+    expect(info.sheet.cells.Angle?.numericValue ?? 0).toBeCloseTo(0, 4);
+  });
+
+  it('exports valid Visio XML for dashed lines, 1pt LineWeight, RGB colors, and StyleSheet IDs (2=None, 10=Guide)', async () => {
+    const page = createPage({ id: 1, name: 'Lines', width: 17, height: 11 });
+    const dashedLine = createShape({
+      id: 20,
+      name: 'Dashed1Pt',
+      geometry: 'line',
+      pinX: 5,
+      pinY: 5,
+      width: 4,
+      height: 0,
+      lineColor: '#FF0000',
+      lineWeightPt: 1,
+      cells: {
+        LinePattern: createCell('LinePattern', 2, { unit: 'NUM', formula: '2' }),
+        LineColor: createCell('LineColor', '#FF0000', { unit: 'COLOR', formula: '#FF0000' }),
+        Angle: createCell('Angle', 0, { unit: 'RAD', formula: '0 rad' }),
+      },
+    });
+    const themedWeightShape = createShape({
+      id: 21,
+      name: 'ThemedWeight',
+      geometry: 'rect',
+      pinX: 10,
+      pinY: 5,
+      width: 2,
+      height: 1,
+      cells: {
+        LineWeight: createCell('LineWeight', 1 / 72, {
+          formula: 'THEMEVAL("LineWeight",0.013888888888889DT)',
+        }),
+        LinePattern: createCell('LinePattern', 23, { unit: 'NUM', formula: '23' }),
+      },
+    });
+    page.shapes.push(dashedLine, themedWeightShape);
+
+    const doc = createDocument({ title: 'LineExport', fileName: 'LineExport.vsdx', pages: [page] });
+    expect(doc.styleSheets[2]?.nameU).toBe('None');
+    expect(doc.styleSheets[2]?.sheet.cells.LinePattern?.numericValue).toBe(0);
+    expect(doc.styleSheets[10]?.nameU).toBe('Guide');
+    expect(doc.styleSheets[10]?.sheet.cells.LinePattern?.numericValue).toBe(2);
+
+    const bytes = await writeVsdx(doc, { preserveRawArchive: false });
+    const zip = await JSZip.loadAsync(bytes);
+    const page1Xml = await zip.file('visio/pages/page1.xml')!.async('string');
+    const docXml = await zip.file('visio/document.xml')!.async('string');
+
+    // No invalid internal Visio units leaked into exported XML
+    expect(page1Xml).not.toContain('U="NUM"');
+    expect(page1Xml).not.toContain('U="COLOR"');
+    expect(page1Xml).not.toContain('U="RAD"');
+
+    // Dashed line pattern & 1PT weight & RGB formula preserved cleanly
+    expect(page1Xml).toMatch(/<Cell N="LinePattern" V="2" F="2"\/>/);
+    expect(page1Xml).toMatch(/<Cell N="LinePattern" V="23" F="23"\/>/);
+    expect(page1Xml).toMatch(/<Cell N="LineColor" V="#FF0000" F="RGB\(255,0,0\)"\/>/);
+    expect(page1Xml).toMatch(/<Cell N="LineWeight" V="0\.013888888\d*" U="PT" F="1PT"\/>/);
+
+    // Unbacked THEMEVAL("LineWeight", ...) replaced with concrete 1PT in fresh archive
+    expect(page1Xml).not.toContain('THEMEVAL("LineWeight"');
+
+    // DefaultGuideStyle references StyleSheet 10 (Guide)
+    expect(docXml).toContain('DefaultGuideStyle="10"');
+    expect(docXml).toMatch(/<StyleSheet ID="2" Name="None"/);
+    expect(docXml).toMatch(/<StyleSheet ID="10" Name="Guide"/);
+  });
 });

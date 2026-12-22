@@ -373,11 +373,16 @@ export function createSheetInfoMaster(id = 47): VMaster {
     cells: {
       PinX: createCell('PinX', 15.4375, {
         unit: 'IN_F',
-        formula: 'GUARD(ThePage!PageWidth-Width/2)',
+        formula:
+          'GUARD(IF(ThePage!PageWidth<ThePage!PageHeight,Height/2,ThePage!PageWidth-Width/2))',
       }),
       PinY: createCell('PinY', 1.0625, {
         unit: 'IN_F',
-        formula: 'GUARD(ThePage!PageHeight*0+Height/2)',
+        formula: 'GUARD(IF(ThePage!PageWidth<ThePage!PageHeight,Width/2,Height/2))',
+      }),
+      Angle: createCell('Angle', 0, {
+        unit: 'DEG',
+        formula: 'GUARD(IF(ThePage!PageWidth<ThePage!PageHeight,-90 deg,0 deg))',
       }),
       Width: createCell('Width', groupWidth, {
         unit: 'IN',

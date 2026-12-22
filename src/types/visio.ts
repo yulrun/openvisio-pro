@@ -198,8 +198,7 @@ export type RibbonTabId =
 
 export type InspectorTabId =
   | 'details'
-  | 'shapeData'
-  | 'sizePosition'
+  | 'shapeDetails'
   | 'formatShape'
   | 'panZoom'
   | 'drawingExplorer';

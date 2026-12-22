@@ -71,8 +71,8 @@ describe('createBuiltinStencils', () => {
         expect(height).toBeGreaterThanOrEqual(0);
 
         if (isSheetBasics) {
-          expect(shape.sheet.cells.PinX?.formula).toMatch(/GUARD\(ThePage!/i);
-          expect(shape.sheet.cells.PinY?.formula).toMatch(/GUARD\(ThePage!/i);
+          expect(shape.sheet.cells.PinX?.formula).toMatch(/GUARD\(.*ThePage!/i);
+          expect(shape.sheet.cells.PinY?.formula).toMatch(/GUARD\(.*ThePage!/i);
           continue;
         }
 

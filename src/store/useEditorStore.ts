@@ -1795,7 +1795,12 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     // -----------------------------------------------------------------------
     setActiveTool: (tool) => set({ activeTool: tool }),
     setActiveRibbonTab: (tab) => set({ activeRibbonTab: tab }),
-    setActiveInspectorTab: (tab) => set({ activeInspectorTab: tab }),
+    setActiveInspectorTab: (tab) => {
+      if (tab === 'shapeDetails' && get().selectedShapeIds.length === 0) {
+        return;
+      }
+      set({ activeInspectorTab: tab });
+    },
     setShowBackstage: (open) => set({ showBackstage: open }),
 
     setDialogOpen: (dialog, open) => {

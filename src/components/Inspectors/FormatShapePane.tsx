@@ -43,9 +43,26 @@ const COLOR_SWATCHES: readonly string[] = [
 const DASH_PATTERNS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 1, label: 'Solid' },
   { value: 2, label: 'Dash' },
+  { value: 9, label: 'Short Dash' },
+  { value: 23, label: 'Fine Dash' },
   { value: 3, label: 'Dot' },
   { value: 4, label: 'Dash-Dot' },
 ];
+
+function hexToRgbFormula(hex: string): string {
+  const cleaned = hex.trim();
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(cleaned);
+  if (m6) {
+    const v = m6[1];
+    return `RGB(${parseInt(v.slice(0, 2), 16)},${parseInt(v.slice(2, 4), 16)},${parseInt(v.slice(4, 6), 16)})`;
+  }
+  const m3 = /^#([0-9a-fA-F]{3})$/.exec(cleaned);
+  if (m3) {
+    const v = m3[1];
+    return `RGB(${parseInt(v[0] + v[0], 16)},${parseInt(v[1] + v[1], 16)},${parseInt(v[2] + v[2], 16)})`;
+  }
+  return cleaned;
+}
 
 const ARROW_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 0, label: 'None' },
@@ -539,7 +556,12 @@ export function FormatShapePane() {
               <SwatchPicker
                 value={lineColor}
                 disabled={lockFormat}
-                onChange={(hex) => updateShapeCell(shape.id, 'LineColor', hex, { unit: 'COLOR' })}
+                onChange={(hex) =>
+                  updateShapeCell(shape.id, 'LineColor', hex, {
+                    unit: 'COLOR',
+                    formula: hexToRgbFormula(hex),
+                  })
+                }
               />
 
               <div className="grid grid-cols-[84px_1fr] items-center gap-x-2 gap-y-1.5 pt-1">
@@ -556,7 +578,7 @@ export function FormatShapePane() {
                     if (!Number.isFinite(pt)) return;
                     updateShapeCell(shape.id, 'LineWeight', String(pt / PT_PER_IN), {
                       unit: 'PT',
-                      formula: `${pt} pt`,
+                      formula: `${pt}PT`,
                     });
                   }}
                   className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 font-mono text-[11px] outline-none focus:border-[#2B579A]"

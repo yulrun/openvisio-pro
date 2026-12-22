@@ -225,6 +225,8 @@ export function getResolvedNonDefaultNumber(
 
 const VISIO_FONT_FALLBACK_STACK =
   ', "Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif';
+const CALIBRI_FONT_FALLBACK_STACK =
+  'Calibri, Carlito, "Liberation Sans", "Segoe UI", Arial, sans-serif';
 
 export function resolveVisioFontFamily(
   doc: VDocument,
@@ -254,6 +256,9 @@ export function resolveVisioFontFamily(
     base = 'Calibri';
   }
   const clean = base.trim();
+  if (clean.toLowerCase() === 'calibri') {
+    return CALIBRI_FONT_FALLBACK_STACK;
+  }
   const quoted =
     /\s/.test(clean) && !clean.startsWith('"') && !clean.startsWith("'")
       ? `"${clean}"`
@@ -642,6 +647,8 @@ function getDashArray(pattern: number, strokeWidthPx: number): string | undefine
       return `${w * 7} ${w * 2.5}`;
     case 9:
       return `${w * 2.5} ${w * 1.8}`;
+    case 23:
+      return `${w * 2} ${w * 1.5}`;
     default:
       return pattern > 1 ? `${w * 4} ${w * 2}` : undefined;
   }
@@ -1526,6 +1533,7 @@ function applyTextCase(text: string, textCase: number): string {
 }
 
 let _textMeasureCtx: CanvasRenderingContext2D | null | undefined;
+const _fontAvailabilityCache = new Map<string, boolean>();
 
 function getTextMeasureCtx(): CanvasRenderingContext2D | null {
   if (_textMeasureCtx !== undefined) return _textMeasureCtx;
@@ -1542,6 +1550,37 @@ function getTextMeasureCtx(): CanvasRenderingContext2D | null {
   return _textMeasureCtx;
 }
 
+function isFontAvailable(fontName: string): boolean {
+  const key = fontName.trim().toLowerCase();
+  if (!key) return false;
+  const cached = _fontAvailabilityCache.get(key);
+  if (cached !== undefined) return cached;
+  if (typeof document === 'undefined') {
+    _fontAvailabilityCache.set(key, false);
+    return false;
+  }
+  const ctx = getTextMeasureCtx();
+  if (!ctx) {
+    _fontAvailabilityCache.set(key, false);
+    return false;
+  }
+  const sample = 'mmmmmmmmmmlli';
+  const size = '72px';
+  ctx.font = `${size} sans-serif`;
+  const sansWidth = ctx.measureText(sample).width;
+  ctx.font = `${size} monospace`;
+  const monoWidth = ctx.measureText(sample).width;
+
+  ctx.font = `${size} "${fontName}", sans-serif`;
+  const testSansWidth = ctx.measureText(sample).width;
+  ctx.font = `${size} "${fontName}", monospace`;
+  const testMonoWidth = ctx.measureText(sample).width;
+
+  const available = testSansWidth !== sansWidth || testMonoWidth !== monoWidth;
+  _fontAvailabilityCache.set(key, available);
+  return available;
+}
+
 function estimateSpanWidthPx(
   text: string,
   fontSizePx: number,
@@ -1550,20 +1589,21 @@ function estimateSpanWidthPx(
   italic?: boolean,
 ): number {
   if (text.length === 0) return 0;
+  const family =
+    fontFamily && fontFamily.trim()
+      ? fontFamily
+      : CALIBRI_FONT_FALLBACK_STACK;
+  const isCalibri = /\bcalibri\b/i.test(family);
   const ctx = getTextMeasureCtx();
   if (ctx) {
-    const family =
-      fontFamily && fontFamily.trim()
-        ? fontFamily
-        : 'Calibri, "Segoe UI", Arial, sans-serif';
     ctx.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : '400 '}${fontSizePx}px ${family}`;
     const measured = ctx.measureText(text).width;
     if (Number.isFinite(measured) && measured > 0) {
-      return measured;
+      return isCalibri && !isFontAvailable('Calibri') ? measured * 0.86 : measured;
     }
   }
-  const normalFactor = 0.56;
-  const boldFactor = 0.62;
+  const normalFactor = isCalibri ? 0.49 : 0.56;
+  const boldFactor = isCalibri ? 0.55 : 0.62;
   const spaceFactor = 0.28;
   const factor = bold ? boldFactor : normalFactor;
   let w = 0;
@@ -1928,6 +1968,7 @@ function layoutShapeTextRuns(
       let currentSpans: LaidOutSpan[] = [];
       let currentW = 0;
       let hasWrappedInPara = false;
+      const wrapTolerancePx = 1.5 * zoom;
 
       for (const span of para.spans) {
         // Tokenize preserving exact runs of whitespace (NEVER collapse multiple spaces)
@@ -1947,7 +1988,7 @@ function layoutShapeTextRuns(
             continue;
           }
 
-          if (currentSpans.length > 0 && currentW + tokenW > availW) {
+          if (currentSpans.length > 0 && currentW + tokenW > availW + wrapTolerancePx) {
             const flushed = trimTrailingWhitespaceSpans(currentSpans);
             if (flushed.length > 0) {
               pushVisualLine(flushed);
@@ -1960,7 +2001,7 @@ function layoutShapeTextRuns(
             }
           }
 
-          if (!isSpace && tokenW > availW) {
+          if (!isSpace && tokenW > availW + wrapTolerancePx) {
             const chars = Array.from(token);
             let chunk = '';
             let chunkW = 0;
@@ -1972,7 +2013,7 @@ function layoutShapeTextRuns(
                 span.style.fontFamily,
                 span.style.italic,
               );
-              if (chunk.length > 0 && chunkW + chW > availW) {
+              if (chunk.length > 0 && chunkW + chW > availW + wrapTolerancePx) {
                 pushVisualLine([{ text: chunk, style: span.style }]);
                 hasWrappedInPara = true;
                 chunk = ch;

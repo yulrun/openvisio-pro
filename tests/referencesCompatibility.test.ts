@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createCell, createDocument, createPage, createShape } from '@/core/document/factory';
 import {
   buildShapeTextLayout,
+  renderPageToSvgString,
   trimTrailingWhitespaceSpans,
 } from '@/core/formats/print/pdfExport';
 import { readVsd } from '@/core/formats/vsd/chunkParsers';
@@ -570,6 +571,36 @@ describe('Shape actions, wrapped line alignment & arrow-key nudging regressions'
       expect(afterLabels).toContain('Set Bix Mode');
       expect(afterLabels).toContain('Hide Connection');
       expect(afterLabels).toContain('F→M');
+    },
+  );
+
+  it.skipIf(!hasModern)(
+    'keeps FIG 2-02 Shape 4052 ("RX - REC") on a single line in layout and SVG export',
+    async () => {
+      const { document: doc } = await readVsdx(readBytes(MODERN_DRAWING), {
+        fileName: path.basename(MODERN_DRAWING),
+      });
+      const page = doc.pages[0];
+      const ev = new ShapeSheetEvaluator();
+      ev.evaluateDocument(doc);
+
+      const shape4052 = findShapeChain(page.shapes, 4052)?.at(-1);
+      expect(shape4052).toBeDefined();
+      const width = resolveShapeCell(doc, shape4052!, 'Width')?.cell.numericValue ?? 0.484375;
+      const height = resolveShapeCell(doc, shape4052!, 'Height')?.cell.numericValue ?? 0.25;
+      const layout = buildShapeTextLayout(
+        doc,
+        shape4052!,
+        width * SCREEN_DPI,
+        height * SCREEN_DPI,
+        SCREEN_DPI,
+      );
+      expect(layout).not.toBeNull();
+      const lineTexts = layout!.lines.map((l) => l.spans.map((sp) => sp.text).join('').trim());
+      expect(lineTexts).toEqual(['RX - REC']);
+
+      const svg = renderPageToSvgString(doc, page, { includeBackground: true, dpi: 96 });
+      expect(svg).toContain('RX - REC');
     },
   );
 });

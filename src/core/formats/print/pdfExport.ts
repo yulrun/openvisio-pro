@@ -191,6 +191,8 @@ function readNonDefaultShapeNum(
 
 const PDF_FONT_FALLBACK_STACK =
   ', "Segoe UI", -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif';
+const PDF_CALIBRI_FONT_FALLBACK_STACK =
+  'Calibri, Carlito, "Liberation Sans", "Segoe UI", Arial, sans-serif';
 
 function resolveVisioFontFamily(
   doc: VDocument,
@@ -217,6 +219,9 @@ function resolveVisioFontFamily(
     base = 'Calibri';
   }
   const clean = base.trim();
+  if (clean.toLowerCase() === 'calibri') {
+    return PDF_CALIBRI_FONT_FALLBACK_STACK;
+  }
   const quoted =
     /\s/.test(clean) && !clean.startsWith('"') && !clean.startsWith("'")
       ? `"${clean}"`
@@ -320,6 +325,8 @@ function getLineDashRatios(patternId: number): number[] | null {
       return [4, 2];
     case 10:
       return [2, 2];
+    case 23:
+      return [2, 1.5];
     default:
       return patternId > 1 ? [6, 3] : null;
   }
@@ -1004,8 +1011,14 @@ function applyPdfTextCase(text: string, textCase: number): string {
   return text;
 }
 
-function estimatePdfSpanWidthPx(text: string, fontSizePx: number, bold: boolean): number {
-  const factor = bold ? 0.62 : 0.56;
+function estimatePdfSpanWidthPx(
+  text: string,
+  fontSizePx: number,
+  bold: boolean,
+  fontFamily?: string,
+): number {
+  const isCalibri = fontFamily ? /\bcalibri\b/i.test(fontFamily) : false;
+  const factor = isCalibri ? (bold ? 0.55 : 0.49) : bold ? 0.62 : 0.56;
   const spaceFactor = 0.28;
   let w = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -1201,7 +1214,14 @@ export function buildShapeTextLayout(
         }
       }
       const lineWidthPx = merged.reduce(
-        (sum, sp) => sum + estimatePdfSpanWidthPx(sp.text, sp.style.fontSizePx, sp.style.bold),
+        (sum, sp) =>
+          sum +
+          estimatePdfSpanWidthPx(
+            sp.text,
+            sp.style.fontSizePx,
+            sp.style.bold,
+            sp.style.fontFamily,
+          ),
         0,
       );
       const maxFontSizePx = merged.reduce(
@@ -1263,12 +1283,18 @@ export function buildShapeTextLayout(
       let currentSpans: PdfLaidOutSpan[] = [];
       let currentW = 0;
       let hasWrappedInPara = false;
+      const wrapTolerancePx = 1.5 * (dpi / DEFAULT_DPI);
 
       for (const span of para.spans) {
         // Tokenize preserving exact runs of whitespace (NEVER collapse multiple spaces)
         const tokens = span.text.match(/(\s+|\S+)/g) ?? [];
         for (const token of tokens) {
-          const tokenW = estimatePdfSpanWidthPx(token, span.style.fontSizePx, span.style.bold);
+          const tokenW = estimatePdfSpanWidthPx(
+            token,
+            span.style.fontSizePx,
+            span.style.bold,
+            span.style.fontFamily,
+          );
           const isSpace = /^\s+$/.test(token);
 
           // Skip leading whitespace on wrapped continuation lines only
@@ -1276,7 +1302,7 @@ export function buildShapeTextLayout(
             continue;
           }
 
-          if (currentSpans.length > 0 && currentW + tokenW > availW) {
+          if (currentSpans.length > 0 && currentW + tokenW > availW + wrapTolerancePx) {
             const flushed = trimTrailingWhitespaceSpans(currentSpans);
             if (flushed.length > 0) {
               pushLine(flushed);
@@ -1289,7 +1315,7 @@ export function buildShapeTextLayout(
             }
           }
 
-          if (!isSpace && tokenW > availW) {
+          if (!isSpace && tokenW > availW + wrapTolerancePx) {
             if (currentSpans.length > 0) {
               const flushed = trimTrailingWhitespaceSpans(currentSpans);
               if (flushed.length > 0) {
@@ -1302,8 +1328,13 @@ export function buildShapeTextLayout(
             let chunk = '';
             let chunkW = 0;
             for (const ch of Array.from(token)) {
-              const chW = estimatePdfSpanWidthPx(ch, span.style.fontSizePx, span.style.bold);
-              if (chunk.length > 0 && chunkW + chW > availW) {
+              const chW = estimatePdfSpanWidthPx(
+                ch,
+                span.style.fontSizePx,
+                span.style.bold,
+                span.style.fontFamily,
+              );
+              if (chunk.length > 0 && chunkW + chW > availW + wrapTolerancePx) {
                 pushLine([{ text: chunk, style: span.style }]);
                 hasWrappedInPara = true;
                 chunk = ch;

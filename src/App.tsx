@@ -4,6 +4,7 @@ import { BackstageMenu } from '@/components/Shell/BackstageMenu';
 import { CanvasWorkspace } from '@/components/Shell/CanvasWorkspace';
 import { InspectorDock } from '@/components/Shell/InspectorDock';
 import { PageTabs } from '@/components/Shell/PageTabs';
+import { PrintSheetView, triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { Ribbon } from '@/components/Shell/Ribbon';
 import { ShapeSheetDrawer } from '@/components/Shell/ShapeSheetDrawer';
 import { StatusBar } from '@/components/Shell/StatusBar';
@@ -156,7 +157,7 @@ export function App() {
 
       if (mod && !e.shiftKey && key === 'p') {
         e.preventDefault();
-        window.print();
+        triggerBrowserPrint();
         return;
       }
 
@@ -341,30 +342,34 @@ export function App() {
   }, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F3F2F1]">
-      <TitleBar />
-      <Ribbon />
+    <>
+      <div className="no-print flex h-screen w-screen flex-col overflow-hidden bg-[#F3F2F1]">
+        <TitleBar />
+        <Ribbon />
 
-      <div className="flex flex-1 overflow-hidden">
-        {showStencilPane && <StencilPane />}
+        <div className="flex flex-1 overflow-hidden">
+          {showStencilPane && <StencilPane />}
 
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <MasterEditorBanner />
-          <CanvasWorkspace />
-          <PageTabs />
-          <ShapeSheetDrawer />
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <MasterEditorBanner />
+            <CanvasWorkspace />
+            <PageTabs />
+            <ShapeSheetDrawer />
+          </div>
+
+          {showInspectorPane && <InspectorDock />}
         </div>
 
-        {showInspectorPane && <InspectorDock />}
+        <StatusBar />
+
+        {/* Overlays & Dialogs */}
+        <BackstageMenu />
+        <LayersDialog />
+        <VisioDialogs />
       </div>
 
-      <StatusBar />
-
-      {/* Overlays & Dialogs */}
-      <BackstageMenu />
-      <LayersDialog />
-      <VisioDialogs />
-    </div>
+      <PrintSheetView />
+    </>
   );
 }
 

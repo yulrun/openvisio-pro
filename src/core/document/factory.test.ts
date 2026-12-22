@@ -306,7 +306,7 @@ describe('Geometry section factories', () => {
 });
 
 describe('StyleSheet, Shape, Connector, Master, Page, and Document factories', () => {
-  it('creates style sheets and default styles (0..3)', () => {
+  it('creates style sheets and default styles (0, 1, 2, 3, 10)', () => {
     const custom = createStyleSheet(10, 'Custom', { lineStyle: 3 });
     expect(custom.id).toBe(10);
     expect(custom.name).toBe('Custom');
@@ -314,14 +314,18 @@ describe('StyleSheet, Shape, Connector, Master, Page, and Document factories', (
     expect(custom.lineStyle).toBe(3);
 
     const defaults = createDefaultStyleSheets();
-    expect(Object.keys(defaults).map(Number).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
+    expect(Object.keys(defaults).map(Number).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 10]);
     expect(defaults[0].name).toBe('No Style');
     expect(defaults[1].name).toBe('Text Only');
-    expect(defaults[2].name).toBe('Guide');
+    expect(defaults[2].name).toBe('None');
     expect(defaults[3].name).toBe('Normal');
+    expect(defaults[10].name).toBe('Guide');
     expect(defaults[3].sheet.cells.LineColor.value).toBe('#2B579A');
     expect(defaults[1].sheet.cells.FillPattern.numericValue).toBe(0);
-    expect(defaults[2].sheet.cells.LinePattern.numericValue).toBe(2);
+    expect(defaults[2].sheet.cells.LinePattern.numericValue).toBe(0);
+    expect(defaults[2].sheet.cells.FillPattern.numericValue).toBe(0);
+    expect(defaults[10].sheet.cells.LinePattern.numericValue).toBe(2);
+    expect(defaults[10].sheet.cells.LineColor.value).toBe('#3399FF');
   });
 
   it('creates shapes with requested geometry, style cells, text, and metadata', () => {
@@ -443,7 +447,7 @@ describe('StyleSheet, Shape, Connector, Master, Page, and Document factories', (
     expect(doc.pages[0].name).toBe('Page-1');
     expect(Object.keys(doc.colors)).toHaveLength(24);
     expect(Object.keys(doc.faceNames)).toHaveLength(5);
-    expect(Object.keys(doc.styleSheets)).toEqual(['0', '1', '2', '3']);
+    expect(Object.keys(doc.styleSheets)).toEqual(['0', '1', '2', '3', '10']);
 
     // Mutating doc tables must not leak into constants
     doc.colors[0] = '#123456';

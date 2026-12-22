@@ -581,11 +581,12 @@ export function createStyleSheet(
 }
 
 /**
- * Create the 4 baseline Visio style sheets:
+ * Create the 5 baseline Visio style sheets matching real Microsoft Visio IDs:
  * - 0: `No Style`
  * - 1: `Text Only`
- * - 2: `Guide`
+ * - 2: `None`
  * - 3: `Normal` (Visio Blue accent theme default)
+ * - 10: `Guide`
  */
 export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
   return {
@@ -629,15 +630,13 @@ export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
         },
       },
     }),
-    2: createStyleSheet(2, 'Guide', {
+    2: createStyleSheet(2, 'None', {
       lineStyle: 0,
       fillStyle: 0,
       textStyle: 0,
       sheet: {
         cells: {
-          LineWeight: createCell('LineWeight', 0.5 * PT_TO_IN, { unit: 'PT', formula: '0.5 pt' }),
-          LineColor: createCell('LineColor', '#3399FF', { unit: 'COLOR' }),
-          LinePattern: createCell('LinePattern', 2, { unit: 'NUM' }),
+          LinePattern: createCell('LinePattern', 0, { unit: 'NUM' }),
           FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
         },
         sections: {},
@@ -684,6 +683,20 @@ export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
             ],
           },
         },
+      },
+    }),
+    10: createStyleSheet(10, 'Guide', {
+      lineStyle: 0,
+      fillStyle: 0,
+      textStyle: 0,
+      sheet: {
+        cells: {
+          LineWeight: createCell('LineWeight', 0.5 * PT_TO_IN, { unit: 'PT', formula: '0.5 pt' }),
+          LineColor: createCell('LineColor', '#3399FF', { unit: 'COLOR' }),
+          LinePattern: createCell('LinePattern', 2, { unit: 'NUM' }),
+          FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
+        },
+        sections: {},
       },
     }),
   };

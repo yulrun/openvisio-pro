@@ -541,15 +541,147 @@ function writeCustomProps(pkg: OpcPackage, doc: VDocument, customPropsPath: stri
 // ShapeSheet / Cell / Section / Row Serializers
 // ---------------------------------------------------------------------------
 
-function appendCell(xmlDoc: XmlDocument, parent: XmlElement, cell: VCell): void {
+interface VsdxWriteContext {
+  hasRawArchive: boolean;
+}
+
+const VALID_VISIO_XML_UNITS = new Set<string>([
+  'IN',
+  'IN_F',
+  'PT',
+  'DEG',
+  'DA',
+  'DL',
+  'DT',
+  'MM',
+  'CM',
+  'M',
+  'FT',
+  'F_I',
+  'YD',
+  'MI',
+  'KM',
+  'STR',
+  'BOOL',
+  'DATE',
+  'GUID',
+  'NURBS',
+  '%',
+  'CY',
+  'P',
+  'C',
+  'Q',
+  'MIN',
+  'SEC',
+  'ED',
+  'EH',
+  'EM',
+  'ES',
+  'EW',
+]);
+
+const COLOR_CELL_NAMES = new Set<string>([
+  'LineColor',
+  'FillForegnd',
+  'FillBkgnd',
+  'ShdwForegnd',
+  'Color',
+  'TextBkgnd',
+]);
+
+function formatTrimmedNumber(num: number): string {
+  const normalized = Object.is(num, -0) ? 0 : num;
+  if (Number.isInteger(normalized)) {
+    return String(normalized);
+  }
+  return String(Number(normalized.toPrecision(12)));
+}
+
+function hexToVisioRgbFormula(hex: string): string | undefined {
+  const trimmed = hex.trim();
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (m6) {
+    const v = m6[1];
+    return `RGB(${parseInt(v.slice(0, 2), 16)},${parseInt(v.slice(2, 4), 16)},${parseInt(v.slice(4, 6), 16)})`;
+  }
+  const m3 = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(trimmed);
+  if (m3) {
+    return `RGB(${parseInt(m3[1] + m3[1], 16)},${parseInt(m3[2] + m3[2], 16)},${parseInt(m3[3] + m3[3], 16)})`;
+  }
+  return undefined;
+}
+
+function appendCell(
+  xmlDoc: XmlDocument,
+  parent: XmlElement,
+  cell: VCell,
+  ctx: VsdxWriteContext,
+): void {
+  let value = cell.value;
+  let unit = cell.unit;
+  let formula = cell.formula;
+
+  // Normalize color cells whose formula is a raw hex string into Visio RGB(r,g,b)
+  if (formula !== undefined && COLOR_CELL_NAMES.has(cell.name)) {
+    const rgbFormula = hexToVisioRgbFormula(formula);
+    if (rgbFormula) {
+      formula = rgbFormula;
+    }
+  }
+
+  // Normalize LineWeight: full precision V, uppercase PT formula, replace unbacked THEMEVAL
+  if (cell.name === 'LineWeight') {
+    const numVal =
+      typeof cell.numericValue === 'number' && Number.isFinite(cell.numericValue)
+        ? cell.numericValue
+        : undefined;
+    if (numVal !== undefined) {
+      value = Object.is(numVal, -0) ? '0' : String(numVal);
+    }
+    if (formula !== undefined) {
+      const ptMatch = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*pt\.?\s*$/i.exec(formula);
+      if (ptMatch) {
+        formula = `${formatTrimmedNumber(Number(ptMatch[1]))}PT`;
+        unit = 'PT';
+      } else if (!ctx.hasRawArchive && /THEMEVAL\s*\(\s*"LineWeight"/i.test(formula)) {
+        const inches = numVal ?? Number(cell.value);
+        if (Number.isFinite(inches)) {
+          const pt = Math.round(inches * 72 * 10000) / 10000;
+          formula = `${formatTrimmedNumber(pt)}PT`;
+          unit = 'PT';
+        }
+      }
+    }
+  }
+
+  // Normalize LinePattern: clean integer V and integer plain-number F, no U="NUM"
+  if (cell.name === 'LinePattern') {
+    const numVal =
+      typeof cell.numericValue === 'number' && Number.isFinite(cell.numericValue)
+        ? cell.numericValue
+        : cell.value.trim() !== '' && Number.isFinite(Number(cell.value))
+          ? Number(cell.value)
+          : undefined;
+    if (numVal !== undefined) {
+      value = String(Math.round(numVal));
+    }
+    if (formula !== undefined && /^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*$/.test(formula)) {
+      formula = String(Math.round(Number(formula)));
+    }
+    unit = undefined;
+  }
+
   const el = xmlDoc.createElementNS(VISIO_MAIN_NS, 'Cell');
   el.setAttribute('N', cell.name);
-  el.setAttribute('V', cell.value);
-  if (cell.unit !== undefined && cell.unit !== '') {
-    el.setAttribute('U', cell.unit);
+  el.setAttribute('V', value);
+  if (unit !== undefined && unit !== '') {
+    const upperUnit = unit.toUpperCase();
+    if (VALID_VISIO_XML_UNITS.has(upperUnit)) {
+      el.setAttribute('U', upperUnit);
+    }
   }
-  if (cell.formula !== undefined) {
-    el.setAttribute('F', cell.formula);
+  if (formula !== undefined) {
+    el.setAttribute('F', formula);
   }
   if (cell.err !== undefined && cell.err !== '') {
     el.setAttribute('E', cell.err);
@@ -557,7 +689,12 @@ function appendCell(xmlDoc: XmlDocument, parent: XmlElement, cell: VCell): void 
   parent.appendChild(el);
 }
 
-function appendRow(xmlDoc: XmlDocument, parent: XmlElement, row: VRow): void {
+function appendRow(
+  xmlDoc: XmlDocument,
+  parent: XmlElement,
+  row: VRow,
+  ctx: VsdxWriteContext,
+): void {
   const el = xmlDoc.createElementNS(VISIO_MAIN_NS, 'Row');
   if (row.type !== undefined) {
     el.setAttribute('T', row.type);
@@ -572,22 +709,27 @@ function appendRow(xmlDoc: XmlDocument, parent: XmlElement, row: VRow): void {
     el.setAttribute('Del', '1');
   }
   for (const cell of Object.values(row.cells)) {
-    appendCell(xmlDoc, el, cell);
+    appendCell(xmlDoc, el, cell, ctx);
   }
   parent.appendChild(el);
 }
 
-function appendSection(xmlDoc: XmlDocument, parent: XmlElement, section: VSection): void {
+function appendSection(
+  xmlDoc: XmlDocument,
+  parent: XmlElement,
+  section: VSection,
+  ctx: VsdxWriteContext,
+): void {
   const el = xmlDoc.createElementNS(VISIO_MAIN_NS, 'Section');
   el.setAttribute('N', section.name);
   if (section.index !== undefined) {
     el.setAttribute('IX', String(section.index));
   }
   for (const cell of Object.values(section.cells)) {
-    appendCell(xmlDoc, el, cell);
+    appendCell(xmlDoc, el, cell, ctx);
   }
   for (const row of section.rows) {
-    appendRow(xmlDoc, el, row);
+    appendRow(xmlDoc, el, row, ctx);
   }
   parent.appendChild(el);
 }
@@ -596,12 +738,13 @@ function appendShapeSheetContents(
   xmlDoc: XmlDocument,
   parent: XmlElement,
   sheet: VShapeSheet,
+  ctx: VsdxWriteContext,
 ): void {
   for (const cell of Object.values(sheet.cells)) {
-    appendCell(xmlDoc, parent, cell);
+    appendCell(xmlDoc, parent, cell, ctx);
   }
   for (const section of Object.values(sheet.sections)) {
-    appendSection(xmlDoc, parent, section);
+    appendSection(xmlDoc, parent, section, ctx);
   }
 }
 
@@ -700,6 +843,7 @@ function appendShape(
   xmlDoc: XmlDocument,
   parent: XmlElement,
   shape: VShape,
+  ctx: VsdxWriteContext,
 ): void {
   const el = xmlDoc.createElementNS(VISIO_MAIN_NS, 'Shape');
   el.setAttribute('ID', String(shape.id));
@@ -727,7 +871,7 @@ function appendShape(
     el.setAttribute('TextStyle', String(shape.textStyle));
   }
 
-  appendShapeSheetContents(xmlDoc, el, shape.sheet);
+  appendShapeSheetContents(xmlDoc, el, shape.sheet, ctx);
 
   if (shape.text && shape.text.length > 0) {
     appendTextRuns(xmlDoc, el, shape.text);
@@ -740,7 +884,7 @@ function appendShape(
   if (shape.shapes.length > 0) {
     const subShapesEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'Shapes');
     for (const childShape of shape.shapes) {
-      appendShape(pkg, sourcePartPath, xmlDoc, subShapesEl, childShape);
+      appendShape(pkg, sourcePartPath, xmlDoc, subShapesEl, childShape, ctx);
     }
     el.appendChild(subShapesEl);
   }
@@ -803,6 +947,7 @@ function buildFaceNamesElement(
 function buildStyleSheetsElement(
   xmlDoc: XmlDocument,
   styleSheets: Record<number, VStyleSheet>,
+  ctx: VsdxWriteContext,
 ): XmlElement {
   const styleSheetsEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'StyleSheets');
   for (const [, style] of sortNumericKeys(styleSheets)) {
@@ -819,16 +964,20 @@ function buildStyleSheetsElement(
     if (style.textStyle !== undefined) {
       el.setAttribute('TextStyle', String(style.textStyle));
     }
-    appendShapeSheetContents(xmlDoc, el, style.sheet);
+    appendShapeSheetContents(xmlDoc, el, style.sheet, ctx);
     styleSheetsEl.appendChild(el);
   }
   return styleSheetsEl;
 }
 
-function buildDocumentSheetElement(xmlDoc: XmlDocument, sheet: VShapeSheet): XmlElement {
+function buildDocumentSheetElement(
+  xmlDoc: XmlDocument,
+  sheet: VShapeSheet,
+  ctx: VsdxWriteContext,
+): XmlElement {
   const el = xmlDoc.createElementNS(VISIO_MAIN_NS, 'DocumentSheet');
   el.setAttribute('NameU', 'TheDoc');
-  appendShapeSheetContents(xmlDoc, el, sheet);
+  appendShapeSheetContents(xmlDoc, el, sheet, ctx);
   return el;
 }
 
@@ -1003,12 +1152,13 @@ function appendInlinePageSheet(
   xmlDoc: XmlDocument,
   parent: XmlElement,
   sheet: VShapeSheet,
+  ctx: VsdxWriteContext,
 ): void {
   const pageSheetEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'PageSheet');
   pageSheetEl.setAttribute('LineStyle', '0');
   pageSheetEl.setAttribute('FillStyle', '0');
   pageSheetEl.setAttribute('TextStyle', '0');
-  appendShapeSheetContents(xmlDoc, pageSheetEl, sheet);
+  appendShapeSheetContents(xmlDoc, pageSheetEl, sheet, ctx);
   parent.appendChild(pageSheetEl);
 }
 
@@ -1017,6 +1167,7 @@ function writeDocumentPart(
   doc: VDocument,
   documentPartPath: string,
   documentContentType: string,
+  ctx: VsdxWriteContext,
 ): void {
   let xmlDoc: XmlDocument;
   if (pkg.hasPart(documentPartPath)) {
@@ -1044,7 +1195,7 @@ function writeDocumentPart(
     docSettingsEl.setAttribute('DefaultTextStyle', '3');
     docSettingsEl.setAttribute('DefaultLineStyle', '3');
     docSettingsEl.setAttribute('DefaultFillStyle', '3');
-    docSettingsEl.setAttribute('DefaultGuideStyle', '0');
+    docSettingsEl.setAttribute('DefaultGuideStyle', doc.styleSheets[10] ? '10' : '0');
     const dynGridEl = xmlDoc.createElementNS(VISIO_MAIN_NS, 'DynamicGridEnabled');
     dynGridEl.appendChild(xmlDoc.createTextNode('1'));
     docSettingsEl.appendChild(dynGridEl);
@@ -1057,8 +1208,8 @@ function writeDocumentPart(
     }
   }
   replaceOrAppend(root, 'FaceNames', buildFaceNamesElement(xmlDoc, doc.faceNames));
-  replaceOrAppend(root, 'StyleSheets', buildStyleSheetsElement(xmlDoc, doc.styleSheets));
-  replaceOrAppend(root, 'DocumentSheet', buildDocumentSheetElement(xmlDoc, doc.documentSheet));
+  replaceOrAppend(root, 'StyleSheets', buildStyleSheetsElement(xmlDoc, doc.styleSheets, ctx));
+  replaceOrAppend(root, 'DocumentSheet', buildDocumentSheetElement(xmlDoc, doc.documentSheet, ctx));
 
   pkg.setXml(documentPartPath, xmlDoc, documentContentType);
   ensureRelationship(pkg, '', REL_TYPE_DOCUMENT, documentPartPath);
@@ -1124,6 +1275,7 @@ function writeMasters(
   pkg: OpcPackage,
   documentPartPath: string,
   mastersRecord: Record<number, VMaster>,
+  ctx: VsdxWriteContext,
 ): void {
   const entries = sortNumericKeys(mastersRecord);
   if (entries.length === 0) {
@@ -1181,7 +1333,7 @@ function writeMasters(
     if (master.prompt !== undefined) {
       masterEl.setAttribute('Prompt', master.prompt);
     }
-    appendInlinePageSheet(mastersDoc, masterEl, master.pageSheet);
+    appendInlinePageSheet(mastersDoc, masterEl, master.pageSheet, ctx);
     masterEl.appendChild(createRelElement(mastersDoc, relId));
     mastersRoot.appendChild(masterEl);
 
@@ -1194,7 +1346,7 @@ function writeMasters(
     if (master.shapes.length > 0) {
       const shapesEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'Shapes');
       for (const shape of master.shapes) {
-        appendShape(pkg, masterContentPath, contentDoc, shapesEl, shape);
+        appendShape(pkg, masterContentPath, contentDoc, shapesEl, shape, ctx);
       }
       contentRoot.appendChild(shapesEl);
     }
@@ -1217,6 +1369,7 @@ function writePages(
   pkg: OpcPackage,
   documentPartPath: string,
   pages: VPage[],
+  ctx: VsdxWriteContext,
 ): void {
   const pagesPartPath = findPartByRelType(
     pkg,
@@ -1266,7 +1419,7 @@ function writePages(
     if (page.backPageId !== undefined) {
       pageEl.setAttribute('BackPage', String(page.backPageId));
     }
-    appendInlinePageSheet(pagesDoc, pageEl, normalizePageSheetForWrite(page.sheet));
+    appendInlinePageSheet(pagesDoc, pageEl, normalizePageSheetForWrite(page.sheet), ctx);
     pageEl.appendChild(createRelElement(pagesDoc, relId));
     pagesRoot.appendChild(pageEl);
 
@@ -1279,7 +1432,7 @@ function writePages(
     if (page.shapes.length > 0) {
       const shapesEl = contentDoc.createElementNS(VISIO_MAIN_NS, 'Shapes');
       for (const shape of page.shapes) {
-        appendShape(pkg, pageContentPath, contentDoc, shapesEl, shape);
+        appendShape(pkg, pageContentPath, contentDoc, shapesEl, shape, ctx);
       }
       contentRoot.appendChild(shapesEl);
     }
@@ -1313,10 +1466,11 @@ export async function writeVsdx(
   options?: VsdxWriteOptions,
 ): Promise<Uint8Array> {
   const preserveRaw = options?.preserveRawArchive !== false;
-  const pkg =
-    preserveRaw && doc.rawOpcArchive
-      ? await OpcPackage.fromBytes(doc.rawOpcArchive)
-      : OpcPackage.createEmpty();
+  const hasRawArchive = Boolean(preserveRaw && doc.rawOpcArchive);
+  const ctx: VsdxWriteContext = { hasRawArchive };
+  const pkg = hasRawArchive && doc.rawOpcArchive
+    ? await OpcPackage.fromBytes(doc.rawOpcArchive)
+    : OpcPackage.createEmpty();
 
   const documentPartPath = findPartByRelType(
     pkg,
@@ -1354,12 +1508,12 @@ export async function writeVsdx(
   writeCoreProps(pkg, doc, corePropsPath);
   writeAppProps(pkg, doc, appPropsPath);
   writeCustomProps(pkg, doc, customPropsPath);
-  writeDocumentPart(pkg, doc, documentPartPath, documentContentType);
-  writeMasters(pkg, documentPartPath, doc.masters);
+  writeDocumentPart(pkg, doc, documentPartPath, documentContentType, ctx);
+  writeMasters(pkg, documentPartPath, doc.masters, ctx);
 
   const isStencilFormat = format === 'vssx' || format === 'vssm';
   if (!isStencilFormat || doc.pages.length > 0) {
-    writePages(pkg, documentPartPath, doc.pages);
+    writePages(pkg, documentPartPath, doc.pages, ctx);
   }
 
   return pkg.toBytes();

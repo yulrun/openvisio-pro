@@ -172,6 +172,8 @@ const LINE_WEIGHTS_PT: readonly number[] = [0.25, 0.5, 0.75, 1, 1.5, 2.25, 3, 4.
 const DASH_PRESETS: ReadonlyArray<{ pattern: number; label: string; dasharray?: string }> = [
   { pattern: 1, label: 'Solid' },
   { pattern: 2, label: 'Dash', dasharray: '6 3' },
+  { pattern: 9, label: 'Short Dash', dasharray: '4 2.5' },
+  { pattern: 23, label: 'Fine Dash', dasharray: '2.5 2' },
   { pattern: 3, label: 'Dot', dasharray: '1.5 3' },
   { pattern: 4, label: 'Dash-Dot', dasharray: '6 2.5 1.5 2.5' },
 ];
@@ -273,6 +275,21 @@ function findShapeRecursive(shapes: readonly VShape[], id: number): VShape | und
     }
   }
   return undefined;
+}
+
+function hexToRgbFormula(hex: string): string {
+  const cleaned = hex.trim();
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(cleaned);
+  if (m6) {
+    const v = m6[1];
+    return `RGB(${parseInt(v.slice(0, 2), 16)},${parseInt(v.slice(2, 4), 16)},${parseInt(v.slice(4, 6), 16)})`;
+  }
+  const m3 = /^#([0-9a-fA-F]{3})$/.exec(cleaned);
+  if (m3) {
+    const v = m3[1];
+    return `RGB(${parseInt(v[0] + v[0], 16)},${parseInt(v[1] + v[1], 16)},${parseInt(v[2] + v[2], 16)})`;
+  }
+  return cleaned;
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -945,6 +962,7 @@ export function Ribbon() {
   const setLineColor = (hex: string) => {
     if (selectedShapeIds.length === 0) return;
     const isBulk = selectedShapeIds.length > 1;
+    const rgbFormula = hexToRgbFormula(hex);
     const written = collectBatchPatches('Change Line Color', (shapeId, push) => {
       if (isBulk && activePage) {
         const shape = findShapeRecursive(activePage.shapes, shapeId);
@@ -952,8 +970,8 @@ export function Ribbon() {
           return;
         }
       }
-      push({ cellName: 'LineColor', rawValue: hex, unit: 'COLOR', formula: hex });
-      if (!isBulk) {
+      push({ cellName: 'LineColor', rawValue: hex, unit: 'COLOR', formula: rgbFormula });
+      if (!isBulk && currentLinePattern === 0) {
         push({ cellName: 'LinePattern', rawValue: '1', unit: 'NUM', formula: '1' });
       }
     });
@@ -969,13 +987,13 @@ export function Ribbon() {
   };
 
   const setLineWeightPt = (pt: number) => {
-    const inches = Number((pt * PT_TO_IN).toFixed(6));
+    const inches = pt * PT_TO_IN;
     collectBatchPatches('Line Weight', (_shapeId, push) => {
       push({
         cellName: 'LineWeight',
         rawValue: String(inches),
         unit: 'PT',
-        formula: `${pt} pt`,
+        formula: `${pt}PT`,
       });
       if (currentLinePattern === 0) {
         push({ cellName: 'LinePattern', rawValue: '1', unit: 'NUM', formula: '1' });
@@ -1201,7 +1219,7 @@ export function Ribbon() {
     const key = `Field${existingCount + 1}`;
     addShapeDataRow(primaryShape.id, key, `Property ${existingCount + 1}`, 0, '');
     if (!showInspectorPane) toggleViewOption('showInspectorPane');
-    setActiveInspectorTab('shapeData');
+    setActiveInspectorTab('shapeDetails');
     setStatusMessage(`Added Shape Data field "${key}".`);
   };
 
@@ -2312,7 +2330,7 @@ export function Ribbon() {
                 label="Shape Data"
                 onClick={() => {
                   if (!showInspectorPane) toggleViewOption('showInspectorPane');
-                  setActiveInspectorTab('shapeData');
+                  setActiveInspectorTab('shapeDetails');
                 }}
               />
             </RibbonGroup>
