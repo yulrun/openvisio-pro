@@ -216,21 +216,25 @@ function collectSheetCellErrors(
   prefix: string,
   out: Array<{ cellKey: string; error: string }>,
 ): void {
+  // Visio leaves REF() sentinels (with cached values) after deleting referenced cells;
+  // these are benign and must not be reported as load errors.
+  const isBenignRef = (c: { err?: string; formula?: string }): boolean =>
+    c.err === '#REF!' && /\bREF\(\s*\)/i.test(c.formula ?? '');
   for (const cell of Object.values(sheet.cells)) {
-    if (cell.err) {
+    if (cell.err && !isBenignRef(cell)) {
       out.push({ cellKey: `${prefix}.${cell.name}`, error: cell.err });
     }
   }
   for (const [sectionKey, section] of Object.entries(sheet.sections)) {
     for (const cell of Object.values(section.cells)) {
-      if (cell.err) {
+      if (cell.err && !isBenignRef(cell)) {
         out.push({ cellKey: `${prefix}.${sectionKey}.${cell.name}`, error: cell.err });
       }
     }
     for (const row of section.rows) {
       const rowId = row.name ?? String(row.index ?? 0);
       for (const cell of Object.values(row.cells)) {
-        if (cell.err) {
+        if (cell.err && !isBenignRef(cell)) {
           out.push({ cellKey: `${prefix}.${sectionKey}[${rowId}].${cell.name}`, error: cell.err });
         }
       }
@@ -3162,6 +3166,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const cmds: Command<VDocument>[] = [];
       const target = { kind: 'shape' as const, pageId: activePageId, shapeId };
       const clonedRowKeys = new Set<string>();
+      let usedSetAtRef = false;
+      const curPinX = readNumCell(shape, 'PinX', 0);
+      const curPinY = readNumCell(shape, 'PinY', 0);
 
       const pushSetAtRefCommand = (axis: 'Width' | 'Height', nextVal: number): boolean => {
         const setTarget = evaluateSetAtRefWrite(doc, page, shape, axis, nextVal);
@@ -3218,7 +3225,21 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         }
 
         const unit = existingCell?.unit ?? (setTarget.sectionKey === undefined ? 'IN' : 'NUM');
-        const roundedVal = roundNum(setTarget.computedValue);
+        let clampedVal = setTarget.computedValue;
+        if (
+          setTarget.sectionKey === 'User' &&
+          typeof setTarget.rowKey === 'string'
+        ) {
+          const minV = resolveShapeCell(doc, targetShape, 'Value', 'User', `Min${setTarget.rowKey}`)?.cell
+            .numericValue;
+          const maxV = resolveShapeCell(doc, targetShape, 'Value', 'User', `Max${setTarget.rowKey}`)?.cell
+            .numericValue;
+          if (typeof minV === 'number' && Number.isFinite(minV)) clampedVal = Math.max(minV, clampedVal);
+          if (typeof maxV === 'number' && Number.isFinite(maxV)) clampedVal = Math.min(maxV, clampedVal);
+          clampedVal = Math.round(clampedVal);
+          usedSetAtRef = true;
+        }
+        const roundedVal = roundNum(clampedVal);
         const formulaStr =
           unit.toUpperCase() === 'IN' ? fmtIn(roundedVal) : String(roundedVal);
         cmds.push(
@@ -3288,6 +3309,34 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         commandStack.commit();
       }
       commitDoc(current, activePageId);
+
+      // Clamped SETATREF resize: re-anchor the opposite edge using the actual size.
+      if (usedSetAtRef && (patch.pinX !== undefined || patch.pinY !== undefined)) {
+        const s2doc = get().doc;
+        const p2 = getPageById(s2doc, activePageId);
+        const s2 = p2 ? findShapeRecursive(p2.shapes, shapeId) : undefined;
+        if (s2) {
+          const aw = readNumCell(s2, 'Width', curW);
+          const ah = readNumCell(s2, 'Height', curH);
+          const fx = nextW !== undefined && Math.abs(nextW - curW) > 1e-9 ? (aw - curW) / (nextW - curW) : 1;
+          const fy = nextH !== undefined && Math.abs(nextH - curH) > 1e-9 ? (ah - curH) / (nextH - curH) : 1;
+          const f = Math.abs(fx - 1) > 1e-6 ? fx : fy;
+          if (Math.abs(f - 1) > 1e-6 && Number.isFinite(f)) {
+            const fixX = patch.pinX !== undefined ? curPinX + (patch.pinX - curPinX) * f : undefined;
+            const fixY = patch.pinY !== undefined ? curPinY + (patch.pinY - curPinY) * f : undefined;
+            const fixCmds: Command<VDocument>[] = [];
+            if (fixX !== undefined && !isGuarded(shape.sheet.cells.PinX?.formula)) {
+              fixCmds.push(createSetCellCommand(target, 'PinX', createCell('PinX', fixX, { unit: 'IN', formula: fmtIn(fixX) }), { mergeKey }));
+            }
+            if (fixY !== undefined && !isGuarded(shape.sheet.cells.PinY?.formula)) {
+              fixCmds.push(createSetCellCommand(target, 'PinY', createCell('PinY', fixY, { unit: 'IN', formula: fmtIn(fixY) }), { mergeKey }));
+            }
+            let cur2 = s2doc;
+            for (const c of fixCmds) cur2 = commandStack.execute(c, cur2);
+            if (fixCmds.length > 0) commitDoc(cur2, activePageId);
+          }
+        }
+      }
     },
 
     rotateShape: (shapeId, angleRad, options) => {
