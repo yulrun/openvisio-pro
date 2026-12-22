@@ -2377,6 +2377,23 @@ function ShapeRendererImpl({
     const layerState = getShapeLayerState(shape, page, doc, layerMap);
     if (!layerState.visible) return null;
 
+    // Hidden-by-formula children (e.g. rack RU rows collapsed to 0 width) must not render or hit-test
+    if (ancestors.length > 0) {
+      const EPS = 1e-6;
+      const hiddenByAncestor = ancestors.some(
+        (a) =>
+          a.type === 'Group' &&
+          getResolvedNumber(doc, a, 'Width', 1) < EPS &&
+          getResolvedNumber(doc, a, 'Height', 1) > EPS,
+      );
+      const degenerate =
+        getResolvedNumber(doc, shape, 'Width', 1) < EPS &&
+        getResolvedNumber(doc, shape, 'Height', 1) < EPS &&
+        shape.shapes.length === 0 &&
+        !(shape.text && shape.text.length > 0);
+      if (hiddenByAncestor || degenerate) return null;
+    }
+
     const shapeChain = [...ancestors, shape];
     const pointerEvents =
       isBackgroundLayer || layerState.locked ? 'none' : undefined;

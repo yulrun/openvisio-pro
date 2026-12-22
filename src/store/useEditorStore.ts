@@ -2365,6 +2365,31 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         syncTree(nextPage.shapes);
       }
 
+      // Scale-aware stencils (DropOnPageScale) follow the page scale; Sheet Info/Title stay fixed.
+      const prevDropScale = new Map<number, VCell | undefined>();
+      const nextDropScale = new Map<number, VCell>();
+      if (patch.pageScaleIn !== undefined || patch.drawingScaleIn !== undefined) {
+        const ps = nextPage.sheet.cells.PageScale?.numericValue ?? 1;
+        const ds = nextPage.sheet.cells.DrawingScale?.numericValue ?? 1;
+        const ratio = ds > 0 && Number.isFinite(ps / ds) ? ps / ds : 1;
+        const isFixedChrome = (sh: VShape): boolean => {
+          const mName = sh.masterId !== undefined ? (doc.masters[sh.masterId]?.name ?? '') : '';
+          if (/sheet\s*(info|title)|^title$/i.test(mName)) return true;
+          const pf = `${sh.sheet.cells.PinX?.formula ?? ''}${sh.sheet.cells.PinY?.formula ?? ''}`;
+          return /ThePage!/i.test(pf);
+        };
+        for (const sh of nextPage.shapes) {
+          const cur = sh.sheet.cells.DropOnPageScale;
+          if (!cur || isFixedChrome(sh)) continue;
+          if (Math.abs((cur.numericValue ?? 1) - ratio) < 1e-9) continue;
+          prevDropScale.set(sh.id, structuredClone(cur));
+          nextDropScale.set(
+            sh.id,
+            createCell('DropOnPageScale', ratio, { unit: 'NUM', formula: String(ratio) }),
+          );
+        }
+      }
+
       const appliedCells = structuredClone(nextPage.sheet.cells);
       const nextDimensionUnits = patch.syncDimensionUnits;
 
@@ -2376,6 +2401,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           const pages = d.pages.slice();
           const updatedPage = structuredClone(d.pages[i]);
           updatedPage.sheet.cells = structuredClone(appliedCells);
+          for (const sh of updatedPage.shapes) {
+            const c = nextDropScale.get(sh.id);
+            if (c) sh.sheet.cells.DropOnPageScale = structuredClone(c);
+          }
 
           if (nextDimensionUnits !== undefined) {
             const unitFormula = `"${nextDimensionUnits}"`;
@@ -2434,6 +2463,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           const pages = d.pages.slice();
           const revertedPage = structuredClone(d.pages[i]);
           revertedPage.sheet.cells = structuredClone(prevCells);
+          for (const sh of revertedPage.shapes) {
+            const c = prevDropScale.get(sh.id);
+            if (c) sh.sheet.cells.DropOnPageScale = structuredClone(c);
+          }
 
           for (const snap of prevDimensionUnits) {
             const target = findShapeRecursive(revertedPage.shapes, snap.shapeId);

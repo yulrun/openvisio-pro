@@ -30,4 +30,18 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     expect(get()).toMatchObject({ h: 6, ru: 24 });
     expect(useEditorStore.getState().activityLog.filter((l) => l.severity === 'error')).toEqual([]);
   });
+
+  it('follows page scale', async () => {
+    const { stencil } = await loadStencilFromBytes(new Uint8Array(fs.readFileSync(FILE)), 'TDP - Rack Items.vssx');
+    const m = stencil.masters.find((x) => x.name.includes('Fiber Rack'))!;
+    useEditorStore.getState().newDocument('blank');
+    const shape = useEditorStore.getState().dropMaster(m, 8, 5)!;
+    const pid = useEditorStore.getState().activePageId;
+    useEditorStore.getState().updatePageDocumentSetup(pid, {
+      pageScaleIn: 1, pageScaleUnit: 'IN', drawingScaleIn: 2, drawingScaleUnit: 'IN',
+    });
+    const sh = useEditorStore.getState().doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
+    expect(sh.sheet.cells.DropOnPageScale?.numericValue).toBeCloseTo(0.5, 6);
+    expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(3, 4);
+  });
 });
