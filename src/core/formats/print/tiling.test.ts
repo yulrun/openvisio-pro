@@ -189,4 +189,26 @@ describe('computePrintTiles', () => {
     expect(Number.isFinite(plan.scale)).toBe(true);
     expect(plan.tiles.length).toBeGreaterThan(0);
   });
+
+  it('keeps a 17x11 Tabloid Landscape page with 0.25in margins on 1x1 single sheet', () => {
+    const page = createPage({ width: 17, height: 11 });
+    page.sheet.cells.PaperKind = createCell('PaperKind', 4, { unit: 'NUM' });
+    page.sheet.cells.PrintPageOrientation = createCell('PrintPageOrientation', 2, { unit: 'NUM' });
+    page.sheet.cells.PageLeftMargin = createCell('PageLeftMargin', 0.25, { unit: 'IN' });
+    page.sheet.cells.PageRightMargin = createCell('PageRightMargin', 0.25, { unit: 'IN' });
+    page.sheet.cells.PageTopMargin = createCell('PageTopMargin', 0.25, { unit: 'IN' });
+    page.sheet.cells.PageBottomMargin = createCell('PageBottomMargin', 0.25, { unit: 'IN' });
+
+    const planNoFit = computePrintTiles(page, { fitToPages: false });
+    expect(planNoFit.cols).toBe(1);
+    expect(planNoFit.rows).toBe(1);
+    expect(planNoFit.tiles).toHaveLength(1);
+    expect(planNoFit.tiles[0].contentWidth).toBe(17);
+    expect(planNoFit.tiles[0].contentHeight).toBe(11);
+
+    const planFit = computePrintTiles(page, { fitToPages: true, fitAcross: 1, fitDown: 1 });
+    expect(planFit.cols).toBe(1);
+    expect(planFit.rows).toBe(1);
+    expect(planFit.tiles).toHaveLength(1);
+  });
 });

@@ -256,14 +256,32 @@ export function computePrintTiles(
   } else {
     const rawScale = overrides?.scale ?? readNumericCell(cells, 'ScaleX', 1);
     scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
-    const spanX = printableWidth / scale;
-    const spanY = printableHeight / scale;
-    cols = Math.max(1, Math.ceil((pageWidth - GRID_EPS) / spanX));
-    rows = Math.max(1, Math.ceil((pageHeight - GRID_EPS) / spanY));
+    // When the drawing page already fits on a single physical paper sheet at 1:1
+    // (margins lie inside the sheet bounds), keep it on 1 sheet instead of spilling
+    // onto phantom extra tiles due to margin subtraction.
+    if (
+      Math.abs(scale - 1) <= 1e-4 &&
+      pageWidth <= paperWidth + 0.02 &&
+      pageHeight <= paperHeight + 0.02
+    ) {
+      cols = 1;
+      rows = 1;
+    } else {
+      const spanX = printableWidth / scale;
+      const spanY = printableHeight / scale;
+      cols = Math.max(1, Math.ceil((pageWidth - GRID_EPS) / spanX));
+      rows = Math.max(1, Math.ceil((pageHeight - GRID_EPS) / spanY));
+    }
   }
 
-  const tileSpanX = printableWidth / scale;
-  const tileSpanY = printableHeight / scale;
+  const fitsSingleSheetAtOneToOne =
+    !fitToPages && cols === 1 && rows === 1 && Math.abs(scale - 1) <= 1e-4;
+  const tileSpanX = fitsSingleSheetAtOneToOne
+    ? Math.max(printableWidth, pageWidth)
+    : printableWidth / scale;
+  const tileSpanY = fitsSingleSheetAtOneToOne
+    ? Math.max(printableHeight, pageHeight)
+    : printableHeight / scale;
 
   const tiles: PrintTile[] = [];
   for (let row = 0; row < rows; row += 1) {

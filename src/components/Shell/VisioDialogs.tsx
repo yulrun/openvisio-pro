@@ -87,7 +87,7 @@ export function PageSetupDialog() {
   const [marginR, setMarginR] = useState('0.25');
   const [marginT, setMarginT] = useState('0.25');
   const [marginB, setMarginB] = useState('0.25');
-  const [fitToPages, setFitToPages] = useState(false);
+  const [fitToPages, setFitToPages] = useState(true);
   const [fitAcross, setFitAcross] = useState('1');
   const [fitDown, setFitDown] = useState('1');
   const [backPageId, setBackPageId] = useState<string>('');
@@ -131,7 +131,7 @@ export function PageSetupDialog() {
     setMarginT(String(readNum(cells.PageTopMargin?.numericValue, cells.PageTopMargin?.value, 0.25)));
     setMarginB(String(readNum(cells.PageBottomMargin?.numericValue, cells.PageBottomMargin?.value, 0.25)));
 
-    setFitToPages(readNum(cells.PrintFitOnPages?.numericValue, cells.PrintFitOnPages?.value, 0) !== 0);
+    setFitToPages(readNum(cells.PrintFitOnPages?.numericValue, cells.PrintFitOnPages?.value, 1) !== 0);
     setFitAcross(String(Math.max(1, Math.round(readNum(cells.PrintPagesAcross?.numericValue, cells.PrintPagesAcross?.value, 1)))));
     setFitDown(String(Math.max(1, Math.round(readNum(cells.PrintPagesDown?.numericValue, cells.PrintPagesDown?.value, 1)))));
     setBackPageId(page.backPageId !== undefined ? String(page.backPageId) : '');

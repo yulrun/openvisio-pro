@@ -183,20 +183,6 @@ function loadInitialAutoSaveIntervalMinutes(): number {
   return Math.max(1, Math.min(60, Math.round(parsed)));
 }
 
-const INHERITED_PAGE_CELLS: readonly string[] = [
-  'PrintPageOrientation',
-  'PaperKind',
-  'DrawingSizeType',
-  'DrawingResizeType',
-  'PageLeftMargin',
-  'PageRightMargin',
-  'PageTopMargin',
-  'PageBottomMargin',
-  'PageScale',
-  'DrawingScale',
-  'DrawingScaleType',
-];
-
 const MAX_ACTIVITY_LOG_ENTRIES = 1500;
 let logEntrySequence = 0;
 
@@ -1338,6 +1324,9 @@ function createTemplateDocument(template: TemplateId): { doc: VDocument; selecte
         unit: 'IN',
         formula: '0.25 in',
       });
+      page.sheet.cells.PrintFitOnPages = createCell('PrintFitOnPages', 1, { unit: 'BOOL' });
+      page.sheet.cells.PrintPagesAcross = createCell('PrintPagesAcross', 1, { unit: 'NUM' });
+      page.sheet.cells.PrintPagesDown = createCell('PrintPagesDown', 1, { unit: 'NUM' });
       const doc = createDocument({
         category: 'SITE NAME',
         title: 'SHEET NAME',
@@ -2024,7 +2013,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const pageNum = doc.pages.length + 1;
       const name = options?.name ?? (options?.isBackground ? `VBackground-${pageNum}` : `Page-${pageNum}`);
       const activePage = getPageById(doc, get().activePageId);
-      const width = activePage?.sheet.cells.PageWidth?.numericValue ?? 8.5;
+      const width = activePage?.sheet.cells.PageWidth?.numericValue ?? 17;
       const height = activePage?.sheet.cells.PageHeight?.numericValue ?? 11;
 
       const newPage = createPage({
@@ -2036,18 +2025,74 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       });
 
       if (activePage) {
-        for (const cellName of INHERITED_PAGE_CELLS) {
-          const srcCell = activePage.sheet.cells[cellName];
+        for (const [cellName, srcCell] of Object.entries(activePage.sheet.cells)) {
           if (srcCell) {
             newPage.sheet.cells[cellName] = structuredClone(srcCell);
           }
         }
+      } else {
+        newPage.sheet.cells.PrintFitOnPages = createCell('PrintFitOnPages', 1, { unit: 'BOOL' });
+        newPage.sheet.cells.PrintPagesAcross = createCell('PrintPagesAcross', 1, { unit: 'NUM' });
+        newPage.sheet.cells.PrintPagesDown = createCell('PrintPagesDown', 1, { unit: 'NUM' });
       }
 
-      const nextDoc = commandStack.execute(
-        createAddPageCommand(newPage, { label: `Add ${name}` }),
-        doc,
-      );
+      const addedMasters: Record<number, VMaster> = {};
+      if (!options?.isBackground) {
+        const scratchDoc: VDocument = {
+          ...doc,
+          masters: { ...doc.masters },
+        };
+        const titleMaster = createSheetTitleMaster();
+        const infoMaster = createSheetInfoMaster();
+        const titleInst = instantiateMaster(scratchDoc, newPage, titleMaster, {
+          pinX: width * 0.5,
+          pinY: height * 0.5,
+        });
+        newPage.shapes.push(titleInst.shape);
+        if (titleInst.masterRegistered) {
+          addedMasters[titleInst.registeredMaster.id] = titleInst.registeredMaster;
+        }
+        const infoInst = instantiateMaster(scratchDoc, newPage, infoMaster, {
+          pinX: width * 0.5,
+          pinY: height * 0.5,
+        });
+        newPage.shapes.push(infoInst.shape);
+        if (infoInst.masterRegistered) {
+          addedMasters[infoInst.registeredMaster.id] = infoInst.registeredMaster;
+        }
+      }
+
+      const addedMasterIds = Object.keys(addedMasters).map(Number);
+      const baseCmd = createAddPageCommand(newPage, { label: `Add ${name}` });
+      const cmd: Command<VDocument> =
+        addedMasterIds.length === 0
+          ? baseCmd
+          : {
+              label: baseCmd.label,
+              execute(d) {
+                const withPage = baseCmd.execute(d);
+                return {
+                  ...withPage,
+                  masters: {
+                    ...withPage.masters,
+                    ...structuredClone(addedMasters),
+                  },
+                };
+              },
+              undo(d) {
+                const withoutPage = baseCmd.undo(d);
+                const nextMasters = { ...withoutPage.masters };
+                for (const id of addedMasterIds) {
+                  delete nextMasters[id];
+                }
+                return {
+                  ...withoutPage,
+                  masters: nextMasters,
+                };
+              },
+            };
+
+      const nextDoc = commandStack.execute(cmd, doc);
       commitDocAllPages(nextDoc, {
         activePageId: nextId,
         selectedShapeIds: [],

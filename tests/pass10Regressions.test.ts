@@ -4,7 +4,7 @@ import { formatDimensionMeasurement } from '@/core/document/dimensions';
 import { createCell, createDocument, createPage, createShape } from '@/core/document/factory';
 import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { buildShapeTextLayout } from '@/core/formats/print/pdfExport';
-import { resolvePaperKindForSize } from '@/core/formats/print/tiling';
+import { computePrintTiles, resolvePaperKindForSize } from '@/core/formats/print/tiling';
 import { readVsdx } from '@/core/formats/vsdx/reader';
 import { writeVsdx } from '@/core/formats/vsdx/writer';
 import { ShapeSheetEvaluator } from '@/core/shapesheet/evaluator';
@@ -314,5 +314,49 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     dimShape = page.shapes.find((s) => s.id === dim.id)!;
     expect(detectPageRulerSpec(page).label).toBe('m');
     expect(formatDimensionMeasurement(useEditorStore.getState().doc, page, dimShape)).toBe('5.08 m');
+  });
+
+  it('defaults blank sheets to Fit to Sheet (1x1) and duplicates settings + Title/Sheet Info on addPage()', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+
+    const p1 = useEditorStore.getState().doc.pages[0];
+    expect(p1.sheet.cells.PrintFitOnPages?.numericValue).toBe(1);
+    expect(p1.sheet.cells.PrintPagesAcross?.numericValue).toBe(1);
+    expect(p1.sheet.cells.PrintPagesDown?.numericValue).toBe(1);
+    const p1Plan = computePrintTiles(p1);
+    expect(p1Plan.cols).toBe(1);
+    expect(p1Plan.rows).toBe(1);
+    expect(p1Plan.tiles).toHaveLength(1);
+
+    // Customize Page-1 settings before adding Page-2
+    store.updatePageCell(p1.id, 'PageLeftMargin', '0.5', '0.5 in');
+    store.addPage();
+
+    const state = useEditorStore.getState();
+    expect(state.doc.pages).toHaveLength(2);
+    const p2 = state.doc.pages[1];
+    expect(p2.sheet.cells.PageWidth?.numericValue).toBeCloseTo(17, 4);
+    expect(p2.sheet.cells.PageHeight?.numericValue).toBeCloseTo(11, 4);
+    expect(p2.sheet.cells.PaperKind?.numericValue).toBe(4);
+    expect(p2.sheet.cells.PrintPageOrientation?.numericValue).toBe(2);
+    expect(p2.sheet.cells.PrintFitOnPages?.numericValue).toBe(1);
+    expect(p2.sheet.cells.PageLeftMargin?.numericValue).toBeCloseTo(0.5, 4);
+    expect(p2.shapes).toHaveLength(2);
+
+    const getFieldVal = (pageIdx: number, rowIdx: number) => {
+      const p = useEditorStore.getState().doc.pages[pageIdx];
+      const infoGroup = p.shapes.find((s) => s.type === 'Group' && s.shapes.length === 1);
+      return infoGroup?.shapes[0]?.sheet.sections.Field?.rows.find((r) => r.index === rowIdx)?.cells.Value?.value;
+    };
+    expect(getFieldVal(0, 3)).toBe('1');
+    expect(getFieldVal(0, 4)).toBe('2');
+    expect(getFieldVal(1, 3)).toBe('2');
+    expect(getFieldVal(1, 4)).toBe('2');
+
+    // Undo cleanly removes Page-2 and restores Page-1 count to 1
+    store.undo();
+    expect(useEditorStore.getState().doc.pages).toHaveLength(1);
+    expect(getFieldVal(0, 4)).toBe('1');
   });
 });
