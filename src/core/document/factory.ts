@@ -1013,6 +1013,7 @@ export interface CreateDocumentOptions {
   sourceFormat?: VDocumentMetadata['sourceFormat'];
   pages?: VPage[];
   masters?: Record<number, VMaster>;
+  masterOrder?: number[];
   styleSheets?: Record<number, VStyleSheet>;
 }
 
@@ -1043,7 +1044,7 @@ export function createDocument(options?: CreateDocumentOptions): VDocument {
     metadata.customProperties = { ...options.customProperties };
   }
 
-  return {
+  const doc: VDocument = {
     metadata,
     documentSheet: cloneSheet({ cells: VISIO_FACTORY_DOCUMENT_CELLS, sections: {} }),
     colors: { ...VISIO_STANDARD_COLORS },
@@ -1052,6 +1053,10 @@ export function createDocument(options?: CreateDocumentOptions): VDocument {
     masters: options?.masters ?? {},
     pages: options?.pages ?? [createPage({ id: 0, name: 'Page-1' })],
   };
+  if (options?.masterOrder !== undefined) {
+    doc.masterOrder = [...options.masterOrder];
+  }
+  return doc;
 }
 
 /**

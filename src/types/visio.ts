@@ -114,6 +114,7 @@ export interface VMaster {
   id: number;
   name: string;
   nameU: string;
+  masterType?: number;
   uniqueId?: string;
   baseId?: string;
   prompt?: string;
@@ -160,6 +161,8 @@ export interface VDocument {
   faceNames: Record<number, string>;  // Font ID -> Font Family Name
   styleSheets: Record<number, VStyleSheet>;
   masters: Record<number, VMaster>;
+  /** Exact `<Master>` element order from `visio/masters/masters.xml` (preserves stencil section header layout). */
+  masterOrder?: number[];
   pages: VPage[];
   /** Preserved raw OPC ZIP archive bytes for lossless .vsdx round-tripping */
   rawOpcArchive?: Uint8Array;

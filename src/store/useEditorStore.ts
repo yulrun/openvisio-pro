@@ -70,9 +70,12 @@ import {
   createSheetTitleMaster,
 } from '@/core/stencils/sheetBasicsMasters';
 import {
+  createSectionHeaderMaster,
   exportStencilToVssx,
+  formatVisioSectionHeaderName,
   getDefaultStencils,
   instantiateMaster,
+  isSectionDividerMaster,
   loadStencilFromBytes,
   rewriteShapeTreeFormulaRefs,
 } from '@/core/stencils/stencilManager';
@@ -1612,6 +1615,15 @@ export interface EditorState {
   openStencilFile: (bytes: Uint8Array, fileName: string) => Promise<void>;
   createCustomStencil: (title: string) => VStencil;
   addSelectedShapeToStencil: (stencilId: string, name?: string) => void;
+  addStencilSectionHeader: (stencilId: string, label: string, insertIndex?: number) => VMaster | null;
+  renameStencilMaster: (stencilId: string, masterId: number, nextLabel: string) => void;
+  deleteStencilMaster: (stencilId: string, masterId: number) => void;
+  moveStencilMaster: (
+    sourceStencilId: string,
+    masterId: number,
+    targetStencilId: string,
+    targetIndex: number,
+  ) => void;
   exportStencil: (stencilId: string) => Promise<Uint8Array>;
   startEditMaster: (stencilId: string, masterId: number) => void;
   finishEditMaster: (save: boolean) => void;
@@ -5920,6 +5932,117 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           s.id === stencilId ? { ...s, masters: [...s.masters, master] } : s,
         ),
         statusMessage: `Added "${masterName}" to stencil "${stencil.title}".`,
+      });
+    },
+
+    addStencilSectionHeader: (stencilId, label, insertIndex) => {
+      const { stencils } = get();
+      const stencil = stencils.find((s) => s.id === stencilId);
+      if (!stencil) return null;
+
+      const maxMasterId = stencils.reduce(
+        (m, st) => st.masters.reduce((mm, master) => Math.max(mm, master.id), m),
+        5000,
+      );
+      const header = createSectionHeaderMaster(maxMasterId + 1, label);
+      const clampedIdx =
+        insertIndex !== undefined
+          ? Math.max(0, Math.min(stencil.masters.length, insertIndex))
+          : stencil.masters.length;
+      const nextMasters = [...stencil.masters];
+      nextMasters.splice(clampedIdx, 0, header);
+
+      set({
+        stencils: stencils.map((s) =>
+          s.id === stencilId ? { ...s, masters: nextMasters } : s,
+        ),
+        statusMessage: `Added section header "${header.name}" to "${stencil.title}".`,
+      });
+      return header;
+    },
+
+    renameStencilMaster: (stencilId, masterId, nextLabel) => {
+      const clean = nextLabel.trim();
+      if (!clean) return;
+      set((state) => ({
+        stencils: state.stencils.map((s) => {
+          if (s.id !== stencilId) return s;
+          return {
+            ...s,
+            masters: s.masters.map((m) => {
+              if (m.id !== masterId) return m;
+              const formatted = isSectionDividerMaster(m)
+                ? formatVisioSectionHeaderName(clean)
+                : clean;
+              return { ...m, name: formatted, nameU: formatted };
+            }),
+          };
+        }),
+      }));
+    },
+
+    deleteStencilMaster: (stencilId, masterId) => {
+      set((state) => ({
+        stencils: state.stencils.map((s) =>
+          s.id === stencilId
+            ? { ...s, masters: s.masters.filter((m) => m.id !== masterId) }
+            : s,
+        ),
+        statusMessage: 'Removed item from stencil.',
+      }));
+    },
+
+    moveStencilMaster: (sourceStencilId, masterId, targetStencilId, targetIndex) => {
+      const { stencils } = get();
+      const source = stencils.find((s) => s.id === sourceStencilId);
+      const target = stencils.find((s) => s.id === targetStencilId);
+      if (!source || !target) return;
+
+      const sourceIdx = source.masters.findIndex((m) => m.id === masterId);
+      if (sourceIdx === -1) return;
+      const item = source.masters[sourceIdx];
+
+      if (sourceStencilId === targetStencilId) {
+        const clamped = Math.max(0, Math.min(source.masters.length, targetIndex));
+        let insertAt = clamped > sourceIdx ? clamped - 1 : clamped;
+        insertAt = Math.max(0, Math.min(source.masters.length - 1, insertAt));
+        if (insertAt === sourceIdx) return;
+
+        const nextMasters = [...source.masters];
+        nextMasters.splice(sourceIdx, 1);
+        nextMasters.splice(insertAt, 0, item);
+
+        set({
+          stencils: stencils.map((s) =>
+            s.id === sourceStencilId ? { ...s, masters: nextMasters } : s,
+          ),
+          statusMessage: `Moved "${item.name.replace(/^[-\s]+|[-\s]+$/g, '') || item.name}" in "${source.title}".`,
+        });
+        return;
+      }
+
+      // Cross-stencil move: ensure master ID stays unique in the destination stencil
+      let movedItem = item;
+      if (target.masters.some((m) => m.id === item.id)) {
+        const maxId = stencils.reduce(
+          (m, st) => st.masters.reduce((mm, mmaster) => Math.max(mm, mmaster.id), m),
+          5000,
+        );
+        movedItem = { ...item, id: maxId + 1 };
+      }
+
+      const nextSourceMasters = source.masters.filter((m) => m.id !== masterId);
+      const nextTargetMasters = [...target.masters];
+      const clamped = Math.max(0, Math.min(nextTargetMasters.length, targetIndex));
+      nextTargetMasters.splice(clamped, 0, movedItem);
+
+      set({
+        stencils: stencils.map((s) => {
+          if (s.id === sourceStencilId) return { ...s, masters: nextSourceMasters };
+          if (s.id === targetStencilId) return { ...s, masters: nextTargetMasters };
+          return s;
+        }),
+        statusMessage: `Moved "${movedItem.name.replace(/^[-\s]+|[-\s]+$/g, '') || movedItem.name}" to "${target.title}".`,
       });
     },
 

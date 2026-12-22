@@ -913,8 +913,9 @@ function parseMasters(
   pkg: OpcPackage,
   documentPartPath: string,
   warnings: string[],
-): Record<number, VMaster> {
+): { masters: Record<number, VMaster>; masterOrder: number[] } {
   const masters: Record<number, VMaster> = {};
+  const masterOrder: number[] = [];
   const mastersPath = findPartByRelType(
     pkg,
     documentPartPath,
@@ -922,13 +923,13 @@ function parseMasters(
     DEFAULT_MASTERS_PATH,
   );
   if (!mastersPath) {
-    return masters;
+    return { masters, masterOrder };
   }
 
   const mastersDoc = tryGetXml(pkg, mastersPath, warnings);
   const root = mastersDoc?.documentElement;
   if (!root) {
-    return masters;
+    return { masters, masterOrder };
   }
 
   for (const masterEl of getChildElements(root, 'Master')) {
@@ -951,6 +952,10 @@ function parseMasters(
       shapes: [],
     };
 
+    const masterType = getIntAttr(masterEl, 'MasterType');
+    if (masterType !== undefined) {
+      master.masterType = masterType;
+    }
     const uniqueId = getOptionalAttr(masterEl, 'UniqueID');
     if (uniqueId !== undefined) {
       master.uniqueId = uniqueId;
@@ -1012,9 +1017,10 @@ function parseMasters(
     }
 
     masters[id] = master;
+    masterOrder.push(id);
   }
 
-  return masters;
+  return { masters, masterOrder };
 }
 
 function parsePages(
@@ -1158,7 +1164,7 @@ export async function readVsdx(
         documentSheet: { cells: {}, sections: {} },
       };
 
-  const masters = parseMasters(pkg, documentPartPath, warnings);
+  const { masters, masterOrder } = parseMasters(pkg, documentPartPath, warnings);
   const pages = parsePages(pkg, documentPartPath, sourceFormat, warnings);
 
   const document: VDocument = {
@@ -1172,6 +1178,7 @@ export async function readVsdx(
     faceNames,
     styleSheets,
     masters,
+    masterOrder,
     pages,
     rawOpcArchive: rawCopy,
   };

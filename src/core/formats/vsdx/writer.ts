@@ -1275,10 +1275,27 @@ function writeMasters(
   pkg: OpcPackage,
   documentPartPath: string,
   mastersRecord: Record<number, VMaster>,
+  masterOrder: readonly number[] | undefined,
   ctx: VsdxWriteContext,
 ): void {
-  const entries = sortNumericKeys(mastersRecord);
-  if (entries.length === 0) {
+  const orderedEntries: Array<[number, VMaster]> = [];
+  const seenIds = new Set<number>();
+  if (masterOrder && masterOrder.length > 0) {
+    for (const id of masterOrder) {
+      const m = mastersRecord[id];
+      if (m && !seenIds.has(id)) {
+        seenIds.add(id);
+        orderedEntries.push([id, m]);
+      }
+    }
+  }
+  for (const [id, m] of sortNumericKeys(mastersRecord)) {
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      orderedEntries.push([id, m]);
+    }
+  }
+  if (orderedEntries.length === 0) {
     return;
   }
 
@@ -1306,7 +1323,36 @@ function writeMasters(
   const nextRels: OpcRelationship[] = [...allOtherRels];
   const activePartPaths = new Set<string>();
 
-  for (const [, master] of entries) {
+  for (const [, master] of orderedEntries) {
+    const isSectionHeader = master.shapes.length === 0;
+    const masterEl = mastersDoc.createElementNS(VISIO_MAIN_NS, 'Master');
+    masterEl.setAttribute('ID', String(master.id));
+    masterEl.setAttribute('Name', master.name);
+    masterEl.setAttribute('NameU', master.nameU);
+    if (isSectionHeader) {
+      masterEl.setAttribute('IsCustomName', '1');
+      masterEl.setAttribute('IsCustomNameU', '1');
+      masterEl.setAttribute('Hidden', '0');
+      masterEl.setAttribute('MasterType', String(master.masterType ?? 2));
+    } else if (master.masterType !== undefined) {
+      masterEl.setAttribute('MasterType', String(master.masterType));
+    }
+    if (master.uniqueId !== undefined) {
+      masterEl.setAttribute('UniqueID', master.uniqueId);
+    }
+    if (master.baseId !== undefined) {
+      masterEl.setAttribute('BaseID', master.baseId);
+    }
+    if (master.prompt !== undefined) {
+      masterEl.setAttribute('Prompt', master.prompt);
+    }
+    appendInlinePageSheet(mastersDoc, masterEl, master.pageSheet, ctx);
+
+    if (isSectionHeader) {
+      mastersRoot.appendChild(masterEl);
+      continue;
+    }
+
     const existing = byId.get(master.id);
     const masterContentPath =
       existing?.targetPath ?? allocatePartPath(mastersDir, 'master', usedPartPaths);
@@ -1320,20 +1366,6 @@ function writeMasters(
       target: relTarget,
     });
 
-    const masterEl = mastersDoc.createElementNS(VISIO_MAIN_NS, 'Master');
-    masterEl.setAttribute('ID', String(master.id));
-    masterEl.setAttribute('Name', master.name);
-    masterEl.setAttribute('NameU', master.nameU);
-    if (master.uniqueId !== undefined) {
-      masterEl.setAttribute('UniqueID', master.uniqueId);
-    }
-    if (master.baseId !== undefined) {
-      masterEl.setAttribute('BaseID', master.baseId);
-    }
-    if (master.prompt !== undefined) {
-      masterEl.setAttribute('Prompt', master.prompt);
-    }
-    appendInlinePageSheet(mastersDoc, masterEl, master.pageSheet, ctx);
     masterEl.appendChild(createRelElement(mastersDoc, relId));
     mastersRoot.appendChild(masterEl);
 
@@ -1509,7 +1541,7 @@ export async function writeVsdx(
   writeAppProps(pkg, doc, appPropsPath);
   writeCustomProps(pkg, doc, customPropsPath);
   writeDocumentPart(pkg, doc, documentPartPath, documentContentType, ctx);
-  writeMasters(pkg, documentPartPath, doc.masters, ctx);
+  writeMasters(pkg, documentPartPath, doc.masters, doc.masterOrder, ctx);
 
   const isStencilFormat = format === 'vssx' || format === 'vssm';
   if (!isStencilFormat || doc.pages.length > 0) {

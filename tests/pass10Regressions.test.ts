@@ -14,7 +14,12 @@ import {
   updateRichTextPreservingRuns,
 } from '@/core/shapesheet/richText';
 import { createSheetInfoMaster, createSheetTitleMaster } from '@/core/stencils/sheetBasicsMasters';
-import { instantiateMaster } from '@/core/stencils/stencilManager';
+import {
+  exportStencilToVssx,
+  instantiateMaster,
+  isSectionDividerMaster,
+  loadStencilFromBytes,
+} from '@/core/stencils/stencilManager';
 import { DRAWING_SCALE_PRESETS, detectPageRulerSpec } from '@/core/units/drawingScale';
 import { useEditorStore } from '@/store/useEditorStore';
 import { getAutoSaveSnapshotKey } from '@/utils/autoSaveStorage';
@@ -653,5 +658,66 @@ describe('Pass 10 regressions — Export, Stencils, Bulk Perf, Rich Text, Wrappi
     // PASTEBOARD_PAD = 40 on each side (80px total)
     expect(pageW * 96 * zoom + 80).toBeLessThanOrEqual(1000);
     expect(pageH * 96 * zoom + 80).toBeLessThanOrEqual(700);
+  });
+
+  it('inserts, renames, reorders under section headers, moves cross-stencil, deletes, and round-trips .vssx MasterType=2 headers', async () => {
+    const store = useEditorStore.getState();
+    const s1 = store.createCustomStencil('Alpha Stencil');
+    const s2 = store.createCustomStencil('Beta Stencil');
+
+    store.newDocument('blank');
+    const box = createShape({
+      id: 77,
+      name: 'EquipA',
+      geometry: 'rect',
+      pinX: 5,
+      pinY: 5,
+      width: 2,
+      height: 1,
+    });
+    store.addShape(box);
+    store.selectShapes([77]);
+    store.addSelectedShapeToStencil(s1.id, 'Radio A');
+
+    const header = store.addStencilSectionHeader(s1.id, 'Radios', 0)!;
+    expect(isSectionDividerMaster(header)).toBe(true);
+    expect(header.name).toBe('--------- RADIOS ---------');
+    expect(header.masterType).toBe(2);
+
+    // Move header after shape, then rename
+    store.moveStencilMaster(s1.id, header.id, s1.id, 2);
+    let updatedS1 = useEditorStore.getState().stencils.find((s) => s.id === s1.id)!;
+    expect(updatedS1.masters.map((m) => m.name)).toEqual(['Radio A', '--------- RADIOS ---------']);
+
+    store.renameStencilMaster(s1.id, header.id, 'Receivers');
+    updatedS1 = useEditorStore.getState().stencils.find((s) => s.id === s1.id)!;
+    expect(updatedS1.masters[1].name).toBe('--------- RECEIVERS ---------');
+
+    // Round-trip via .vssx preserving exact order and MasterType="2" without <Rel>
+    const vssxBytes = await exportStencilToVssx(updatedS1);
+    const zip = await JSZip.loadAsync(vssxBytes);
+    const mastersXml = await zip.file('visio/masters/masters.xml')!.async('string');
+    expect(mastersXml).toContain('MasterType="2"');
+    const headerIdx = mastersXml.indexOf('--------- RECEIVERS ---------');
+    const radioIdx = mastersXml.indexOf('Name="Radio A"');
+    expect(radioIdx).toBeGreaterThan(-1);
+    expect(headerIdx).toBeGreaterThan(radioIdx);
+
+    const reloaded = await loadStencilFromBytes(vssxBytes, 'Alpha_Stencil.vssx');
+    expect(reloaded.stencil.masters.map((m) => m.name)).toEqual([
+      'Radio A',
+      '--------- RECEIVERS ---------',
+    ]);
+    expect(reloaded.stencil.masters[1].shapes).toHaveLength(0);
+    expect(reloaded.stencil.masters[1].masterType).toBe(2);
+
+    // Cross-stencil drag/drop move and delete
+    const radioId = updatedS1.masters[0].id;
+    store.moveStencilMaster(s1.id, radioId, s2.id, 0);
+    expect(useEditorStore.getState().stencils.find((s) => s.id === s1.id)!.masters).toHaveLength(1);
+    expect(useEditorStore.getState().stencils.find((s) => s.id === s2.id)!.masters.map((m) => m.name)).toEqual(['Radio A']);
+
+    store.deleteStencilMaster(s1.id, header.id);
+    expect(useEditorStore.getState().stencils.find((s) => s.id === s1.id)!.masters).toHaveLength(0);
   });
 });

@@ -292,6 +292,43 @@ export function getDefaultStencils(): VStencil[] {
   return createBuiltinStencils();
 }
 
+/** Return true when a stencil master represents a Visio section divider header. */
+export function isSectionDividerMaster(master: VMaster): boolean {
+  return master.shapes.length === 0;
+}
+
+/** Format a section header label using the Visio-compatible dashed style. */
+export function formatVisioSectionHeaderName(title: string): string {
+  const clean = title
+    .replace(/^[-\s]+|[-\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const label = (clean || 'SECTION').toUpperCase();
+  return `--------- ${label} ---------`;
+}
+
+/** Create a Visio-compatible empty section header master (`MasterType=2`, `shapes: []`). */
+export function createSectionHeaderMaster(id: number, title: string): VMaster {
+  const formatted = formatVisioSectionHeaderName(title);
+  return {
+    id,
+    name: formatted,
+    nameU: formatted,
+    masterType: 2,
+    prompt: '',
+    pageSheet: {
+      cells: {
+        PageWidth: createCell('PageWidth', 8.5, { unit: 'IN_F' }),
+        PageHeight: createCell('PageHeight', 11, { unit: 'IN_F' }),
+        PageScale: createCell('PageScale', 1, { unit: 'IN_F' }),
+        DrawingScale: createCell('DrawingScale', 1, { unit: 'IN_F' }),
+      },
+      sections: {},
+    },
+    shapes: [],
+  };
+}
+
 /** Search across loaded stencils for masters matching a query string. */
 export function searchStencils(
   stencils: readonly VStencil[],
@@ -545,7 +582,23 @@ export async function loadStencilFromBytes(
   }
 
   const result = await readVsdx(bytes, { fileName, sourceFormat: 'vssx' });
-  const masters = Object.values(result.document.masters);
+  const masters: VMaster[] = [];
+  const seenIds = new Set<number>();
+  if (result.document.masterOrder && result.document.masterOrder.length > 0) {
+    for (const id of result.document.masterOrder) {
+      const m = result.document.masters[id];
+      if (m && !seenIds.has(id)) {
+        seenIds.add(id);
+        masters.push(m);
+      }
+    }
+  }
+  for (const m of Object.values(result.document.masters)) {
+    if (!seenIds.has(m.id)) {
+      seenIds.add(m.id);
+      masters.push(m);
+    }
+  }
   return {
     stencil: {
       id: `custom-${stripExtension(fileName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
@@ -561,8 +614,10 @@ export async function loadStencilFromBytes(
 /** Export a `VStencil` as a valid OPC XML `.vssx` binary archive. */
 export async function exportStencilToVssx(stencil: VStencil): Promise<Uint8Array> {
   const masters: Record<number, VMaster> = {};
+  const masterOrder: number[] = [];
   for (const master of stencil.masters) {
     masters[master.id] = master;
+    masterOrder.push(master.id);
   }
 
   const doc = createDocument({
@@ -572,6 +627,7 @@ export async function exportStencilToVssx(stencil: VStencil): Promise<Uint8Array
       : `${stripExtension(stencil.fileName)}.vssx`,
     sourceFormat: 'vssx',
     masters,
+    masterOrder,
     pages: [],
   });
 

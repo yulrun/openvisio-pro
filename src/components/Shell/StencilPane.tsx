@@ -12,16 +12,26 @@ import {
   Plus,
   PlusSquare,
   Search,
+  SeparatorHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ContextMenu, type ContextMenuItem } from '@/components/Canvas/ContextMenu';
 import { MasterThumbnail } from '@/components/Stencils/MasterThumbnail';
-import { searchStencils } from '@/core/stencils/stencilManager';
+import { isSectionDividerMaster, searchStencils } from '@/core/stencils/stencilManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import type { VMaster, VStencil } from '@/types/visio';
 
 const DOCUMENT_STENCIL_ID = '__document__';
+const STENCIL_REORDER_MIME = 'application/x-openvisio-stencil-reorder';
 const DEFAULT_OPEN_STENCILS: Record<string, boolean> = {};
+
+interface DropTargetState {
+  stencilId: string;
+  targetIndex: number;
+  kind: 'before' | 'after' | 'under-header' | 'stencil-end';
+  anchorMasterId?: number;
+}
 
 function formatSectionDividerLabel(name: string): string {
   const cleaned = name.replace(/^-+\s*|\s*-+$/g, '').replace(/\s+/g, ' ').trim();
@@ -64,6 +74,10 @@ export function StencilPane() {
   const openStencilFile = useEditorStore((s) => s.openStencilFile);
   const createCustomStencil = useEditorStore((s) => s.createCustomStencil);
   const addSelectedShapeToStencil = useEditorStore((s) => s.addSelectedShapeToStencil);
+  const addStencilSectionHeader = useEditorStore((s) => s.addStencilSectionHeader);
+  const renameStencilMaster = useEditorStore((s) => s.renameStencilMaster);
+  const deleteStencilMaster = useEditorStore((s) => s.deleteStencilMaster);
+  const moveStencilMaster = useEditorStore((s) => s.moveStencilMaster);
   const exportStencil = useEditorStore((s) => s.exportStencil);
   const dropMaster = useEditorStore((s) => s.dropMaster);
   const startEditMaster = useEditorStore((s) => s.startEditMaster);
@@ -76,17 +90,35 @@ export function StencilPane() {
   const [showDocStencil, setShowDocStencil] = useState(false);
   const [creatingStencil, setCreatingStencil] = useState(false);
   const [newStencilTitle, setNewStencilTitle] = useState('My Shapes');
+  const [addingHeaderFor, setAddingHeaderFor] = useState<{
+    stencilId: string;
+    insertIndex?: number;
+  } | null>(null);
+  const [newHeaderTitle, setNewHeaderTitle] = useState('');
+  const [renamingHeader, setRenamingHeader] = useState<{
+    stencilId: string;
+    masterId: number;
+  } | null>(null);
+  const [renameHeaderValue, setRenameHeaderValue] = useState('');
+  const [draggingItem, setDraggingItem] = useState<{
+    stencilId: string;
+    masterId: number;
+  } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     stencilId: string;
     master: VMaster;
+    masterIndex: number;
     editableStencilId: string | null;
   } | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const newStencilInputRef = useRef<HTMLInputElement>(null);
+  const newHeaderInputRef = useRef<HTMLInputElement>(null);
+  const renameHeaderInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -115,6 +147,20 @@ export function StencilPane() {
     }
   }, [creatingStencil]);
 
+  useEffect(() => {
+    if (addingHeaderFor) {
+      newHeaderInputRef.current?.focus();
+      newHeaderInputRef.current?.select();
+    }
+  }, [addingHeaderFor]);
+
+  useEffect(() => {
+    if (renamingHeader) {
+      renameHeaderInputRef.current?.focus();
+      renameHeaderInputRef.current?.select();
+    }
+  }, [renamingHeader]);
+
   const trimmedSearch = search.trim();
   const isSearching = trimmedSearch.length > 0;
 
@@ -129,6 +175,9 @@ export function StencilPane() {
     }
 
     for (const { stencil, master } of matches) {
+      if (isSearching && isSectionDividerMaster(master)) {
+        continue;
+      }
       const existing = byStencil.get(stencil.id);
       if (existing) {
         existing.masters.push(master);
@@ -211,13 +260,75 @@ export function StencilPane() {
   const handleMasterDragStart = (
     e: DragEvent<HTMLDivElement>,
     stencilId: string,
-    masterId: number,
+    master: VMaster,
   ) => {
-    e.dataTransfer.setData(
-      'application/x-openvisio-master',
-      JSON.stringify({ stencilId, masterId }),
-    );
-    e.dataTransfer.effectAllowed = 'copy';
+    const canReorder = stencilId !== DOCUMENT_STENCIL_ID && !isSearching;
+    if (!isSectionDividerMaster(master)) {
+      e.dataTransfer.setData(
+        'application/x-openvisio-master',
+        JSON.stringify({ stencilId, masterId: master.id }),
+      );
+    }
+    if (canReorder) {
+      e.dataTransfer.setData(
+        STENCIL_REORDER_MIME,
+        JSON.stringify({ stencilId, masterId: master.id }),
+      );
+      setDraggingItem({ stencilId, masterId: master.id });
+    }
+    e.dataTransfer.effectAllowed = canReorder ? 'copyMove' : 'copy';
+  };
+
+  const handleDragEnd = () => {
+    setDraggingItem(null);
+    setDropTarget(null);
+  };
+
+  const readDraggedPayload = (
+    e: DragEvent<HTMLElement>,
+  ): { stencilId: string; masterId: number } | null => {
+    if (draggingItem) return draggingItem;
+    const raw = e.dataTransfer.getData(STENCIL_REORDER_MIME);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as { stencilId?: unknown; masterId?: unknown };
+      if (typeof parsed.stencilId === 'string' && typeof parsed.masterId === 'number') {
+        return { stencilId: parsed.stencilId, masterId: parsed.masterId };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const isInternalStencilDrag = (e: DragEvent<HTMLElement>): boolean => {
+    if (draggingItem) return true;
+    return Array.from(e.dataTransfer.types).includes(STENCIL_REORDER_MIME);
+  };
+
+  const handleOpenAddSectionHeader = (stencilId: string, insertIndex?: number) => {
+    setOpenIds((prev) => ({ ...prev, [stencilId]: true }));
+    setNewHeaderTitle('');
+    setAddingHeaderFor({ stencilId, insertIndex });
+  };
+
+  const handleAddSectionHeaderSubmit = () => {
+    if (!addingHeaderFor) return;
+    const clean = newHeaderTitle.trim();
+    if (!clean) return;
+    addStencilSectionHeader(addingHeaderFor.stencilId, clean, addingHeaderFor.insertIndex);
+    setAddingHeaderFor(null);
+    setNewHeaderTitle('');
+  };
+
+  const handleRenameHeaderSubmit = () => {
+    if (!renamingHeader) return;
+    const clean = renameHeaderValue.trim();
+    if (clean) {
+      renameStencilMaster(renamingHeader.stencilId, renamingHeader.masterId, clean);
+    }
+    setRenamingHeader(null);
+    setRenameHeaderValue('');
   };
 
   const handleMasterDoubleClick = (master: VMaster) => {
@@ -240,32 +351,198 @@ export function StencilPane() {
   const renderMasterCard = (
     stencilId: string,
     master: VMaster,
+    masterIndex: number,
     editableStencilId: string | null,
   ) => {
-    if (master.shapes.length === 0) {
+    const canReorder = stencilId !== DOCUMENT_STENCIL_ID && !isSearching;
+
+    if (isSectionDividerMaster(master)) {
+      const displayLabel = formatSectionDividerLabel(master.name);
+      const isRenaming =
+        renamingHeader?.stencilId === stencilId && renamingHeader.masterId === master.id;
+      const isDropUnder =
+        dropTarget?.stencilId === stencilId &&
+        dropTarget.kind === 'under-header' &&
+        dropTarget.anchorMasterId === master.id;
+
+      if (isRenaming) {
+        return (
+          <div
+            key={`${stencilId}-${master.id}`}
+            className="col-span-full mt-1.5 flex items-center gap-1 rounded-[2px] border border-[#2B579A] bg-[#E1ECFA]/60 px-1.5 py-1 first:mt-0"
+          >
+            <input
+              ref={renameHeaderInputRef}
+              type="text"
+              value={renameHeaderValue}
+              onChange={(e) => setRenameHeaderValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleRenameHeaderSubmit();
+                if (e.key === 'Escape') {
+                  setRenamingHeader(null);
+                  setRenameHeaderValue('');
+                }
+              }}
+              placeholder="Section name..."
+              className="h-5 min-w-0 flex-1 rounded-[2px] border border-[#2B579A] bg-white px-1 text-[10px] text-[#323130] outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleRenameHeaderSubmit}
+              aria-label="Save section name"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] bg-[#2B579A] text-white hover:bg-[#1E447E]"
+            >
+              <Check className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRenamingHeader(null);
+                setRenameHeaderValue('');
+              }}
+              aria-label="Cancel rename"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] hover:bg-[#F3F2F1]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        );
+      }
+
       return (
         <div
           key={`${stencilId}-${master.id}`}
-          title={master.name}
-          className="col-span-full mt-1.5 flex select-none items-center gap-1.5 px-1 py-0.5 first:mt-0"
+          draggable={canReorder}
+          onDragStart={(e) => handleMasterDragStart(e, stencilId, master)}
+          onDragEnd={handleDragEnd}
+          onDragOver={(e) => {
+            if (!canReorder || !isInternalStencilDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            setDropTarget({
+              stencilId,
+              targetIndex: masterIndex + 1,
+              kind: 'under-header',
+              anchorMasterId: master.id,
+            });
+          }}
+          onDrop={(e) => {
+            if (!canReorder) return;
+            const payload = readDraggedPayload(e);
+            if (!payload) return;
+            e.preventDefault();
+            e.stopPropagation();
+            moveStencilMaster(payload.stencilId, payload.masterId, stencilId, masterIndex + 1);
+            handleDragEnd();
+          }}
+          onContextMenu={(e) => {
+            if (!canReorder) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              stencilId,
+              master,
+              masterIndex,
+              editableStencilId,
+            });
+          }}
+          title={`${displayLabel} — Drag shapes here to categorize`}
+          className={`group col-span-full mt-1.5 flex select-none items-center gap-1 rounded-[2px] px-1 py-0.5 first:mt-0 ${
+            canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+          } ${
+            isDropUnder
+              ? 'border-b-2 border-[#2B579A] bg-[#E1ECFA] ring-1 ring-[#2B579A]/50'
+              : 'hover:bg-[#EDEBE9]/80'
+          }`}
         >
           <span className="h-px flex-1 bg-[#D2D0CE]" />
-          <span className="max-w-[75%] truncate text-[9px] font-semibold uppercase tracking-wide text-[#605E5C]">
-            {formatSectionDividerLabel(master.name)}
+          <span className="max-w-[70%] truncate text-[9px] font-semibold uppercase tracking-wide text-[#605E5C]">
+            {displayLabel}
           </span>
           <span className="h-px flex-1 bg-[#D2D0CE]" />
+          {canReorder && (
+            <span className="hidden items-center gap-0.5 group-hover:flex">
+              <button
+                type="button"
+                title="Rename section header"
+                aria-label={`Rename section ${displayLabel}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRenameHeaderValue(displayLabel);
+                  setRenamingHeader({ stencilId, masterId: master.id });
+                }}
+                className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-white hover:text-[#2B579A]"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+              </button>
+              <button
+                type="button"
+                title="Delete section header"
+                aria-label={`Delete section ${displayLabel}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  deleteStencilMaster(stencilId, master.id);
+                }}
+                className="flex h-3.5 w-3.5 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-[#FDE7E9] hover:text-[#A4262C]"
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          )}
         </div>
       );
     }
 
     const canEdit = Boolean(editableStencilId) && editingMaster === null;
     const tooltip = master.prompt || master.name;
+    const isDropBefore =
+      dropTarget?.stencilId === stencilId &&
+      dropTarget.kind === 'before' &&
+      dropTarget.anchorMasterId === master.id;
+    const isDropAfter =
+      dropTarget?.stencilId === stencilId &&
+      dropTarget.kind === 'after' &&
+      dropTarget.anchorMasterId === master.id;
 
     return (
       <div
         key={`${stencilId}-${master.id}`}
         draggable
-        onDragStart={(e) => handleMasterDragStart(e, stencilId, master.id)}
+        onDragStart={(e) => handleMasterDragStart(e, stencilId, master)}
+        onDragEnd={handleDragEnd}
+        onDragOver={(e) => {
+          if (!canReorder || !isInternalStencilDrag(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = e.currentTarget.getBoundingClientRect();
+          const before = e.clientX < rect.left + rect.width * 0.5;
+          setDropTarget({
+            stencilId,
+            targetIndex: before ? masterIndex : masterIndex + 1,
+            kind: before ? 'before' : 'after',
+            anchorMasterId: master.id,
+          });
+        }}
+        onDrop={(e) => {
+          if (!canReorder) return;
+          const payload = readDraggedPayload(e);
+          if (!payload) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const before = e.clientX < rect.left + rect.width * 0.5;
+          moveStencilMaster(
+            payload.stencilId,
+            payload.masterId,
+            stencilId,
+            before ? masterIndex : masterIndex + 1,
+          );
+          handleDragEnd();
+        }}
         onDoubleClick={() => handleMasterDoubleClick(master)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -275,11 +552,14 @@ export function StencilPane() {
             y: e.clientY,
             stencilId,
             master,
+            masterIndex,
             editableStencilId,
           });
         }}
         title={tooltip}
-        className="group relative flex cursor-grab flex-col items-center rounded-[2px] border border-transparent px-1 py-1.5 text-center transition-colors hover:border-[#2B579A]/40 hover:bg-[#E1ECFA]/70 active:cursor-grabbing"
+        className={`group relative flex cursor-grab flex-col items-center rounded-[2px] border border-transparent px-1 py-1.5 text-center transition-colors hover:border-[#2B579A]/40 hover:bg-[#E1ECFA]/70 active:cursor-grabbing ${
+          isDropBefore ? 'border-l-2 border-l-[#2B579A] bg-[#E1ECFA]/50' : ''
+        } ${isDropAfter ? 'border-r-2 border-r-[#2B579A] bg-[#E1ECFA]/50' : ''}`}
       >
         {canEdit && editableStencilId && (
           <button
@@ -314,37 +594,72 @@ export function StencilPane() {
 
   const contextMenuItems: ContextMenuItem[] = [];
   if (contextMenu) {
-    const { master, stencilId, editableStencilId } = contextMenu;
-    contextMenuItems.push({
-      id: 'drop-center',
-      label: 'Drop on Page Center',
-      icon: <PlusSquare className="h-3.5 w-3.5 text-[#2B579A]" />,
-      onSelect: () => handleMasterDoubleClick(master),
-    });
-
-    if (editableStencilId && editingMaster === null) {
+    const { master, masterIndex, stencilId, editableStencilId } = contextMenu;
+    if (isSectionDividerMaster(master)) {
+      const displayLabel = formatSectionDividerLabel(master.name);
       contextMenuItems.push({
-        id: 'edit-master',
-        label: 'Edit Master Shape',
+        id: 'rename-header',
+        label: 'Rename Section Header',
         icon: <Pencil className="h-3.5 w-3.5 text-[#2B579A]" />,
-        onSelect: () => startEditMaster(editableStencilId, master.id),
-      });
-    }
-
-    const owningStencil =
-      stencils.find((s) => s.id === stencilId) ??
-      (editableStencilId ? stencils.find((s) => s.id === editableStencilId) : undefined);
-
-    if (owningStencil) {
-      contextMenuItems.push({ id: 'sep-export', separator: true });
-      contextMenuItems.push({
-        id: 'export-stencil',
-        label: 'Export Stencil (.vssx)',
-        icon: <Download className="h-3.5 w-3.5 text-[#605E5C]" />,
         onSelect: () => {
-          void handleExportStencil(owningStencil);
+          setRenameHeaderValue(displayLabel);
+          setRenamingHeader({ stencilId, masterId: master.id });
         },
       });
+      contextMenuItems.push({
+        id: 'insert-header-below',
+        label: 'Insert Section Header Below',
+        icon: <SeparatorHorizontal className="h-3.5 w-3.5 text-[#2B579A]" />,
+        onSelect: () => handleOpenAddSectionHeader(stencilId, masterIndex + 1),
+      });
+      contextMenuItems.push({ id: 'sep-del-header', separator: true });
+      contextMenuItems.push({
+        id: 'delete-header',
+        label: 'Delete Section Header',
+        icon: <Trash2 className="h-3.5 w-3.5 text-[#A4262C]" />,
+        onSelect: () => deleteStencilMaster(stencilId, master.id),
+      });
+    } else {
+      contextMenuItems.push({
+        id: 'drop-center',
+        label: 'Drop on Page Center',
+        icon: <PlusSquare className="h-3.5 w-3.5 text-[#2B579A]" />,
+        onSelect: () => handleMasterDoubleClick(master),
+      });
+
+      if (editableStencilId && editingMaster === null) {
+        contextMenuItems.push({
+          id: 'edit-master',
+          label: 'Edit Master Shape',
+          icon: <Pencil className="h-3.5 w-3.5 text-[#2B579A]" />,
+          onSelect: () => startEditMaster(editableStencilId, master.id),
+        });
+      }
+
+      if (stencilId !== DOCUMENT_STENCIL_ID) {
+        contextMenuItems.push({
+          id: 'insert-header-above',
+          label: 'Insert Section Header Above',
+          icon: <SeparatorHorizontal className="h-3.5 w-3.5 text-[#2B579A]" />,
+          onSelect: () => handleOpenAddSectionHeader(stencilId, masterIndex),
+        });
+      }
+
+      const owningStencil =
+        stencils.find((s) => s.id === stencilId) ??
+        (editableStencilId ? stencils.find((s) => s.id === editableStencilId) : undefined);
+
+      if (owningStencil) {
+        contextMenuItems.push({ id: 'sep-export', separator: true });
+        contextMenuItems.push({
+          id: 'export-stencil',
+          label: 'Export Stencil (.vssx)',
+          icon: <Download className="h-3.5 w-3.5 text-[#605E5C]" />,
+          onSelect: () => {
+            void handleExportStencil(owningStencil);
+          },
+        });
+      }
     }
   }
 
@@ -559,10 +874,11 @@ export function StencilPane() {
             {(isSearching || openIds[DOCUMENT_STENCIL_ID]) && (
               <div className="grid grid-cols-2 gap-1 bg-white/60 p-1.5">
                 {docStencilMasters.length > 0 ? (
-                  docStencilMasters.map((master) =>
+                  docStencilMasters.map((master, idx) =>
                     renderMasterCard(
                       DOCUMENT_STENCIL_ID,
                       master,
+                      idx,
                       findOwningStencilId(master.id),
                     ),
                   )
@@ -579,10 +895,50 @@ export function StencilPane() {
         {/* Loaded & Custom Stencils */}
         {groupedResults.map(({ stencil, masters }) => {
           const isOpen = isSearching || Boolean(openIds[stencil.id]);
+          const shapeCount = masters.filter((m) => !isSectionDividerMaster(m)).length;
+          const isAddingHeaderHere = addingHeaderFor?.stencilId === stencil.id;
+          const isStencilDropTarget =
+            dropTarget?.stencilId === stencil.id && dropTarget.kind === 'stencil-end';
 
           return (
-            <div key={stencil.id} className="border-b border-[#EDEBE9]">
-              <div className="flex h-7 items-center bg-[#F3F2F1] pr-1 hover:bg-[#EDEBE9]">
+            <div
+              key={stencil.id}
+              className={`border-b border-[#EDEBE9] ${
+                isStencilDropTarget ? 'ring-1 ring-inset ring-[#2B579A]' : ''
+              }`}
+            >
+              <div
+                onDragOver={(e) => {
+                  if (isSearching || !isInternalStencilDrag(e)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  setDropTarget({
+                    stencilId: stencil.id,
+                    targetIndex: stencil.masters.length,
+                    kind: 'stencil-end',
+                  });
+                }}
+                onDrop={(e) => {
+                  if (isSearching) return;
+                  const payload = readDraggedPayload(e);
+                  if (!payload) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  moveStencilMaster(
+                    payload.stencilId,
+                    payload.masterId,
+                    stencil.id,
+                    stencil.masters.length,
+                  );
+                  setOpenIds((prev) => ({ ...prev, [stencil.id]: true }));
+                  handleDragEnd();
+                }}
+                className={`flex h-7 items-center pr-1 ${
+                  isStencilDropTarget
+                    ? 'bg-[#E1ECFA]'
+                    : 'bg-[#F3F2F1] hover:bg-[#EDEBE9]'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => toggleStencil(stencil.id)}
@@ -597,8 +953,18 @@ export function StencilPane() {
                     {stencil.title}
                   </span>
                   <span className="ml-auto shrink-0 rounded-full bg-[#E1DFDD] px-1.5 py-0 text-[9px] font-semibold text-[#605E5C]">
-                    {masters.length}
+                    {shapeCount}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenAddSectionHeader(stencil.id)}
+                  title={`Insert section header in "${stencil.title}"`}
+                  aria-label={`Insert section header in ${stencil.title}`}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-[#E1ECFA] hover:text-[#2B579A]"
+                >
+                  <SeparatorHorizontal className="h-3 w-3" />
                 </button>
 
                 <button
@@ -615,10 +981,78 @@ export function StencilPane() {
               </div>
 
               {isOpen && (
-                <div className="grid grid-cols-2 gap-1 p-1.5">
+                <div
+                  onDragOver={(e) => {
+                    if (isSearching || !isInternalStencilDrag(e)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropTarget({
+                      stencilId: stencil.id,
+                      targetIndex: stencil.masters.length,
+                      kind: 'stencil-end',
+                    });
+                  }}
+                  onDrop={(e) => {
+                    if (isSearching) return;
+                    const payload = readDraggedPayload(e);
+                    if (!payload) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    moveStencilMaster(
+                      payload.stencilId,
+                      payload.masterId,
+                      stencil.id,
+                      stencil.masters.length,
+                    );
+                    handleDragEnd();
+                  }}
+                  className={`grid grid-cols-2 gap-1 p-1.5 ${
+                    isStencilDropTarget ? 'bg-[#E1ECFA]/35' : ''
+                  }`}
+                >
+                  {isAddingHeaderHere && (
+                    <div className="col-span-full flex items-center gap-1 rounded-[2px] border border-[#2B579A] bg-[#E1ECFA]/60 px-1.5 py-1">
+                      <input
+                        ref={newHeaderInputRef}
+                        type="text"
+                        value={newHeaderTitle}
+                        onChange={(e) => setNewHeaderTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAddSectionHeaderSubmit();
+                          if (e.key === 'Escape') {
+                            setAddingHeaderFor(null);
+                            setNewHeaderTitle('');
+                          }
+                        }}
+                        placeholder="Section header name..."
+                        className="h-5 min-w-0 flex-1 rounded-[2px] border border-[#2B579A] bg-white px-1.5 text-[10px] text-[#323130] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddSectionHeaderSubmit}
+                        title="Insert section header"
+                        aria-label="Insert section header"
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] bg-[#2B579A] text-white hover:bg-[#1E447E]"
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingHeaderFor(null);
+                          setNewHeaderTitle('');
+                        }}
+                        title="Cancel"
+                        aria-label="Cancel section header"
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] hover:bg-[#F3F2F1]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                   {masters.length > 0 ? (
-                    masters.map((master) =>
-                      renderMasterCard(stencil.id, master, stencil.id),
+                    masters.map((master, idx) =>
+                      renderMasterCard(stencil.id, master, idx, stencil.id),
                     )
                   ) : (
                     <p className="col-span-2 px-1 py-2 text-center text-[10px] italic text-[#8A8886]">

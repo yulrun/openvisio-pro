@@ -603,4 +603,23 @@ describe('Shape actions, wrapped line alignment & arrow-key nudging regressions'
       expect(svg).toContain('RX - REC');
     },
   );
+
+  it.skipIf(!hasStencils)(
+    'preserves exact XML master order and section headers in TDP - Rack Items.vssx',
+    async () => {
+      const rackPath = path.join(STENCILS_DIR, 'TDP - Rack Items.vssx');
+      if (!fs.existsSync(rackPath)) return;
+      const { stencil } = await loadStencilFromBytes(readBytes(rackPath), 'TDP - Rack Items.vssx');
+      expect(stencil.masters).toHaveLength(26);
+      expect(stencil.masters[0].id).toBe(31);
+      expect(stencil.masters[13].id).toBe(70); // ------------ RANDOM RACK ITEMS
+      expect(stencil.masters[13].shapes).toHaveLength(0);
+      expect(stencil.masters[14].id).toBe(69); // MONITOR right after RANDOM RACK ITEMS
+      expect(stencil.masters[15].id).toBe(47); // ----------- RADIOS -----------
+      expect(stencil.masters[15].shapes).toHaveLength(0);
+      expect(stencil.masters.slice(16).map((m) => m.id)).toEqual([
+        38, 75, 76, 41, 44, 42, 64, 43, 86, 89,
+      ]);
+    },
+  );
 });
