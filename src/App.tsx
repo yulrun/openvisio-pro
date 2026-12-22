@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { LayersDialog } from '@/components/Inspectors/LayersDialog';
 import { AutoSaveRecoveryBanner } from '@/components/Shell/AutoSaveRecoveryBanner';
 import { BackstageMenu } from '@/components/Shell/BackstageMenu';
@@ -284,6 +285,12 @@ export function App() {
       }
 
       // Function keys
+      if (e.key === 'F1' && mod) {
+        e.preventDefault();
+        store.toggleViewOption('showRibbon');
+        return;
+      }
+
       if (e.key === 'F2' && e.shiftKey) {
         e.preventDefault();
         store.toggleViewOption('showShapeSheet');
@@ -366,7 +373,25 @@ export function App() {
         <AutoSaveRecoveryBanner />
 
         <div className="flex flex-1 overflow-hidden">
-          {showStencilPane && <StencilPane />}
+          {showStencilPane ? (
+            <StencilPane />
+          ) : (
+            <button
+              type="button"
+              title="Expand Shapes Pane"
+              aria-label="Expand Shapes Pane"
+              onClick={() => useEditorStore.getState().toggleViewOption('showStencilPane')}
+              className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-r border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+            >
+              <ChevronsRight className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className="text-[10px] font-medium tracking-wide"
+                style={{ writingMode: 'vertical-rl' }}
+              >
+                Shapes
+              </span>
+            </button>
+          )}
 
           <div className="flex flex-1 flex-col overflow-hidden">
             <MasterEditorBanner />
@@ -375,7 +400,25 @@ export function App() {
             <ShapeSheetDrawer />
           </div>
 
-          {showInspectorPane && <InspectorDock />}
+          {showInspectorPane ? (
+            <InspectorDock />
+          ) : (
+            <button
+              type="button"
+              title="Expand Inspector Pane"
+              aria-label="Expand Inspector Pane"
+              onClick={() => useEditorStore.getState().toggleViewOption('showInspectorPane')}
+              className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+            >
+              <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className="text-[10px] font-medium tracking-wide"
+                style={{ writingMode: 'vertical-rl' }}
+              >
+                Inspector
+              </span>
+            </button>
+          )}
         </div>
 
         <StatusBar />

@@ -439,7 +439,8 @@ type ViewOptionKey =
   | 'showConnectionPoints'
   | 'showShapeSheet'
   | 'showStencilPane'
-  | 'showInspectorPane';
+  | 'showInspectorPane'
+  | 'showRibbon';
 
 type LayerCellKey =
   | 'Name'
@@ -1429,6 +1430,7 @@ export interface EditorState {
   showShapeSheet: boolean;
   showStencilPane: boolean;
   showInspectorPane: boolean;
+  showRibbon: boolean;
   showLayersDialog: boolean;
   showPageSetupDialog: boolean;
   showProtectionDialog: boolean;
@@ -1703,6 +1705,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     showShapeSheet: false,
     showStencilPane: true,
     showInspectorPane: true,
+    showRibbon: true,
     showLayersDialog: false,
     showPageSetupDialog: false,
     showProtectionDialog: false,

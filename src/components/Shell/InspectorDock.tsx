@@ -1,5 +1,5 @@
 import { useEffect, type ComponentType } from 'react';
-import { FileText, Map, SlidersHorizontal } from 'lucide-react';
+import { ChevronsRight, FileText, Map, SlidersHorizontal } from 'lucide-react';
 import { DetailsPane } from '@/components/Inspectors/DetailsPane';
 import { PanExplorerPane } from '@/components/Inspectors/PanExplorerPane';
 import { ShapeDetailsPane } from '@/components/Inspectors/ShapeDetailsPane';
@@ -21,6 +21,7 @@ const INSPECTOR_TABS: readonly InspectorTabMeta[] = [
 export function InspectorDock() {
   const activeTab = useEditorStore((s) => s.activeInspectorTab);
   const setActiveTab = useEditorStore((s) => s.setActiveInspectorTab);
+  const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
   const hasSelection = selectedShapeIds.length > 0;
 
@@ -66,6 +67,15 @@ export function InspectorDock() {
             </button>
           );
         })}
+        <button
+          type="button"
+          title="Collapse Inspector Pane"
+          aria-label="Collapse Inspector Pane"
+          onClick={() => toggleViewOption('showInspectorPane')}
+          className="flex w-7 shrink-0 items-center justify-center border-l border-[#E1DFDD] text-[#605E5C] transition-colors hover:bg-[#EDEBE9] hover:text-[#201F1E]"
+        >
+          <ChevronsRight className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">

@@ -21,6 +21,7 @@ import {
   BoxSelect,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Circle,
   ClipboardList,
   ClipboardPaste,
@@ -456,6 +457,7 @@ export function Ribbon() {
   const showConnectionPoints = useEditorStore((s) => s.showConnectionPoints);
   const showStencilPane = useEditorStore((s) => s.showStencilPane);
   const showInspectorPane = useEditorStore((s) => s.showInspectorPane);
+  const showRibbon = useEditorStore((s) => s.showRibbon);
   const showShapeSheet = useEditorStore((s) => s.showShapeSheet);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const setActiveInspectorTab = useEditorStore((s) => s.setActiveInspectorTab);
@@ -1472,7 +1474,7 @@ export function Ribbon() {
       <div className="flex h-7 items-end bg-[#2B579A] px-1 pt-0.5 text-[12px]">
         {TABS.map((tab) => {
           const isFile = tab.id === 'file';
-          const isActive = activeTab === tab.id;
+          const isActive = activeTab === tab.id && (showRibbon || isFile);
           return (
             <button
               key={tab.id}
@@ -1482,6 +1484,15 @@ export function Ribbon() {
                   setShowBackstage(true);
                 } else {
                   setActiveTab(tab.id);
+                  if (!showRibbon) {
+                    toggleViewOption('showRibbon');
+                  }
+                }
+              }}
+              onDoubleClick={() => {
+                if (!isFile) {
+                  setPopover(null);
+                  toggleViewOption('showRibbon');
                 }
               }}
               className={`px-3.5 py-1 leading-none transition-colors ${
@@ -1496,9 +1507,23 @@ export function Ribbon() {
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-expanded={showRibbon}
+          aria-label={showRibbon ? 'Collapse Ribbon' : 'Expand Ribbon'}
+          title={showRibbon ? 'Collapse Ribbon (Ctrl+F1)' : 'Expand Ribbon (Ctrl+F1)'}
+          onClick={() => {
+            if (showRibbon) setPopover(null);
+            toggleViewOption('showRibbon');
+          }}
+          className="ml-auto mb-0.5 flex h-5 w-6 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+        >
+          {showRibbon ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
       </div>
 
       {/* Ribbon Body (90px) */}
+      {showRibbon && (
       <div className="flex h-[90px] items-stretch gap-1 overflow-x-auto px-1.5 py-1">
         {activeTab === 'home' && (
           <>
@@ -2563,6 +2588,7 @@ export function Ribbon() {
           </>
         )}
       </div>
+      )}
 
       {/* Viewport-anchored Fixed Popovers (never clipped by ribbon overflow-x-auto) */}
       {popover && (

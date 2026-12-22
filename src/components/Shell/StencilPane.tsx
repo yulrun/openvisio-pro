@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsLeft,
   Download,
   FileBox,
   FolderOpen,
@@ -20,11 +21,7 @@ import { useEditorStore } from '@/store/useEditorStore';
 import type { VMaster, VStencil } from '@/types/visio';
 
 const DOCUMENT_STENCIL_ID = '__document__';
-const DEFAULT_OPEN_STENCILS: Record<string, boolean> = {
-  'builtin-basic': true,
-  'builtin-flowchart': true,
-  'builtin-dimensioning': true,
-};
+const DEFAULT_OPEN_STENCILS: Record<string, boolean> = {};
 
 function formatSectionDividerLabel(name: string): string {
   const cleaned = name.replace(/^-+\s*|\s*-+$/g, '').replace(/\s+/g, ' ').trim();
@@ -70,6 +67,7 @@ export function StencilPane() {
   const exportStencil = useEditorStore((s) => s.exportStencil);
   const dropMaster = useEditorStore((s) => s.dropMaster);
   const startEditMaster = useEditorStore((s) => s.startEditMaster);
+  const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [search, setSearch] = useState('');
@@ -169,13 +167,7 @@ export function StencilPane() {
     if (!file) return;
     try {
       const buffer = await file.arrayBuffer();
-      const prevIds = new Set(useEditorStore.getState().stencils.map((s) => s.id));
       await openStencilFile(new Uint8Array(buffer), file.name);
-      const nextStencils = useEditorStore.getState().stencils;
-      const added = nextStencils.find((s) => !prevIds.has(s.id));
-      if (added) {
-        setOpenIds((prev) => ({ ...prev, [added.id]: true }));
-      }
     } catch (err) {
       setStatusMessage(
         `Failed to read stencil file: ${err instanceof Error ? err.message : String(err)}`,
@@ -370,9 +362,10 @@ export function StencilPane() {
       />
 
       {/* Pane Header */}
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-2.5">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] pl-2.5 pr-1">
         <span className="text-[12px] font-semibold text-[#323130]">Shapes</span>
 
+        <div className="flex items-center gap-0.5">
         <div ref={menuRef} className="relative">
           <button
             type="button"
@@ -459,6 +452,16 @@ export function StencilPane() {
               </button>
             </div>
           )}
+        </div>
+        <button
+          type="button"
+          title="Collapse Shapes Pane"
+          aria-label="Collapse Shapes Pane"
+          onClick={() => toggleViewOption('showStencilPane')}
+          className="flex h-6 w-6 items-center justify-center rounded-[2px] text-[#605E5C] transition-colors hover:bg-[#EDEBE9] hover:text-[#201F1E]"
+        >
+          <ChevronsLeft className="h-3.5 w-3.5" />
+        </button>
         </div>
       </div>
 
