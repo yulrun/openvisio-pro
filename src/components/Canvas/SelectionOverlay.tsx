@@ -1160,6 +1160,8 @@ export function InlineTextEditor({
 
   const editorRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef(false);
+  const isDirtyRef = useRef(false);
+  const commitRef = useRef<() => void>(() => {});
   const toolbarInteractingRef = useRef(false);
   const blurTimerRef = useRef<number | null>(null);
   const runsRef = useRef<VTextRun[]>(shape ? getNormalizedTextRuns(doc, shape) : []);
@@ -1379,6 +1381,7 @@ export function InlineTextEditor({
   const commit = () => {
     if (doneRef.current) return;
     doneRef.current = true;
+    isDirtyRef.current = false;
     if (blurTimerRef.current !== null) {
       window.clearTimeout(blurTimerRef.current);
       blurTimerRef.current = null;
@@ -1393,10 +1396,20 @@ export function InlineTextEditor({
       onCommit(shapeId, livePlain);
     }
   };
+  commitRef.current = commit;
+
+  useEffect(() => {
+    return () => {
+      if (!doneRef.current && isDirtyRef.current) {
+        commitRef.current();
+      }
+    };
+  }, []);
 
   const cancel = () => {
     if (doneRef.current) return;
     doneRef.current = true;
+    isDirtyRef.current = false;
     if (blurTimerRef.current !== null) {
       window.clearTimeout(blurTimerRef.current);
       blurTimerRef.current = null;
@@ -1408,6 +1421,7 @@ export function InlineTextEditor({
   const handleInput = () => {
     const el = editorRef.current;
     if (!el) return;
+    isDirtyRef.current = true;
     const plain = readEditablePlainText(el);
     runsRef.current = updateRichTextPreservingRuns(runsRef.current, plain);
     syncSelectionFromDom();
