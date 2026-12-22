@@ -184,3 +184,12 @@
 ## Pass 20 — SETATREF clamp & benign REF() diagnostics
 - useEditorStore.ts: User.Min*/Max* clamping for SETATREF writes (Rack 24–48 RU), re-anchor pins after clamp; ignore Visio REF() sentinel #REF! cells in stencil load log.
 - typecheck/tests (375)/build pass.
+
+## Pass 21 — Sanitize Sheet Full-Page Scope, Evaluated Master Freeze & Shape Style Preset Text Recolouring
+- `src/core/shapesheet/sanitizeColouring.ts`: Materialise master-inherited `IsFor*` formulas across top-level cells, section cells, and section rows (including `Character[i].Color`) using evaluated/cached values instead of master defaults; unlock literal `LockFormat=1` on affected shapes while preserving formula-driven `LockFormat`; add local `del: true` tombstones for shared masters.
+- `src/store/useEditorStore.ts`:
+  - `sanitizeStencilColouring`: Always sanitize the entire active sheet (no Select All required), evaluate a working page clone first so flagged instance colours are preserved, and protect masters shared with other pages.
+  - `applyQuickStyle`: Respect `LockFormat=1` only on directly selected root shapes (not nested subshapes inside unlocked groups), traverse all descendants regardless of `type`, and update ALL effective `Character` rows (local + master-inherited + field-only text) with section-level undo/redo.
+- `src/components/Shell/Ribbon.tsx`: Updated `Sanitize Sheet` tooltip to reflect full-sheet scope.
+- `tests/sanitizeColouring.test.ts`: Added 6 regression tests (synthetic + `TWR PRI.vsdx` + all 10 reference `.vssx` stencils yielding 0 remaining `IsFor*` references).
+- Verified: `npm run typecheck` (0 errors), `npm run test` (29/29 files, 384/384 passed), `npm run build` (1.79s).

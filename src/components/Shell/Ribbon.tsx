@@ -2010,7 +2010,7 @@ export function Ribbon() {
                 <RibbonBtn
                   icon={<Sparkles className="h-[18px] w-[18px]" />}
                   label="Sanitize Sheet"
-                  title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours to their current values, then removes those actions and the IsFor* flags. Applies to the selection, or the whole page if nothing is selected."
+                  title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
                   onClick={() => sanitizeStencilColouring()}
                   compact
                 />

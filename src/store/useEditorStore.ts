@@ -5240,14 +5240,18 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         return geomSections.some((sec) => !cellIsTruthy(sec.cells.NoFill));
       };
 
-      const collectTargetShapeIds = (rootPage: VPage, roots: readonly number[]): number[] => {
+      const collectTargetShapeIds = (
+        rootPage: VPage,
+        roots: readonly number[],
+        d: VDocument,
+      ): number[] => {
         const visited = new Set<number>();
         const ordered: number[] = [];
         const visit = (s: VShape): void => {
           if (visited.has(s.id)) return;
           visited.add(s.id);
           ordered.push(s.id);
-          if (s.type === 'Group' && s.shapes.length > 0) {
+          if (s.shapes.length > 0) {
             for (const child of s.shapes) {
               visit(child);
             }
@@ -5255,31 +5259,30 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         };
         for (const id of roots) {
           const shape = findShapeRecursive(rootPage.shapes, id);
-          if (shape) visit(shape);
+          if (!shape || readBoolCell(d, shape, 'LockFormat')) continue;
+          visit(shape);
         }
         return ordered;
       };
 
-      interface QuickStyleUndoEntry {
+      interface QuickStyleCellUndoEntry {
+        kind: 'cell';
         shapeId: number;
-        sectionKey?: 'Character';
-        rowArrayIdx?: number;
         cellName: string;
         existed: boolean;
         prevCell: VCell | undefined;
-        createdSection: boolean;
-        createdRow: boolean;
+        nextCell: VCell;
       }
 
-      interface QuickStylePlannedMutation {
+      interface QuickStyleSectionUndoEntry {
+        kind: 'section';
         shapeId: number;
-        sectionKey?: 'Character';
-        rowArrayIdx?: number;
-        cellName: string;
-        nextCell: VCell;
-        createSectionIfMissing?: boolean;
-        createRowIndexZero?: boolean;
+        sectionKey: string;
+        prevSection: VSection | undefined;
+        nextSection: VSection;
       }
+
+      type QuickStyleUndoEntry = QuickStyleCellUndoEntry | QuickStyleSectionUndoEntry;
 
       const lineFormula = hexToRgbFormulaLocal(line);
       const fillFormula = hexToRgbFormulaLocal(fill);
@@ -5288,7 +5291,6 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       let captured = false;
       const undoEntries: QuickStyleUndoEntry[] = [];
-      const planned: QuickStylePlannedMutation[] = [];
 
       const cmd: Command<VDocument> = {
         label: commandLabel,
@@ -5300,10 +5302,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           const shapeMap = buildShapeMapRecursive(nextPage.shapes);
 
           if (!captured) {
-            const targetIds = collectTargetShapeIds(nextPage, selectedShapeIds);
+            const targetIds = collectTargetShapeIds(nextPage, selectedShapeIds, d);
             for (const shapeId of targetIds) {
               const shape = shapeMap.get(shapeId);
-              if (!shape || readBoolCell(d, shape, 'LockFormat')) continue;
+              if (!shape) continue;
 
               if (shapeHasVisibleLine(d, shape)) {
                 const existed = Object.prototype.hasOwnProperty.call(shape.sheet.cells, 'LineColor');
@@ -5312,14 +5314,13 @@ export const useEditorStore = create<EditorState>()((set, get) => {
                   formula: lineFormula,
                 });
                 undoEntries.push({
+                  kind: 'cell',
                   shapeId,
                   cellName: 'LineColor',
                   existed,
                   prevCell: existed ? structuredClone(shape.sheet.cells.LineColor) : undefined,
-                  createdSection: false,
-                  createdRow: false,
+                  nextCell: structuredClone(nextCell),
                 });
-                planned.push({ shapeId, cellName: 'LineColor', nextCell });
                 shape.sheet.cells.LineColor = nextCell;
               }
 
@@ -5333,113 +5334,101 @@ export const useEditorStore = create<EditorState>()((set, get) => {
                   formula: fillFormula,
                 });
                 undoEntries.push({
+                  kind: 'cell',
                   shapeId,
                   cellName: 'FillForegnd',
                   existed,
                   prevCell: existed ? structuredClone(shape.sheet.cells.FillForegnd) : undefined,
-                  createdSection: false,
-                  createdRow: false,
+                  nextCell: structuredClone(nextCell),
                 });
-                planned.push({ shapeId, cellName: 'FillForegnd', nextCell });
                 shape.sheet.cells.FillForegnd = nextCell;
               }
 
               if (textColor && textFormula) {
-                const existingCharSec = shape.sheet.sections.Character;
-                const activeRowIndices: number[] = [];
-                if (existingCharSec) {
-                  existingCharSec.rows.forEach((row, idx) => {
-                    if (!row.del) activeRowIndices.push(idx);
+                const effSections = resolveEffectiveSections(d, shape);
+                const effCharEntry =
+                  effSections.Character ??
+                  Object.values(effSections).find((e) => e.section.name === 'Character');
+                const masterShape = findMasterShape(d, shape);
+                const effectiveText =
+                  shape.text && shape.text.length > 0 ? shape.text : masterShape?.text;
+                const hasEffectiveText = !!effectiveText?.some(
+                  (r) => r.text.length > 0 || r.fld !== undefined,
+                );
+
+                const localCharKey = Object.prototype.hasOwnProperty.call(
+                  shape.sheet.sections,
+                  'Character',
+                )
+                  ? 'Character'
+                  : (Object.entries(shape.sheet.sections).find(
+                      ([, sec]) => sec.name === 'Character',
+                    )?.[0] ?? 'Character');
+                const existingCharSec = shape.sheet.sections[localCharKey];
+
+                const targetRowIndexSet = new Set<number>();
+                if (effCharEntry) {
+                  effCharEntry.section.rows.forEach((row, idx) => {
+                    if (!row.del) targetRowIndexSet.add(row.index ?? idx);
                   });
                 }
+                if (existingCharSec) {
+                  existingCharSec.rows.forEach((row, idx) => {
+                    if (!row.del) targetRowIndexSet.add(row.index ?? idx);
+                  });
+                }
+                if (hasEffectiveText) {
+                  targetRowIndexSet.add(0);
+                }
 
-                if (activeRowIndices.length > 0 && existingCharSec) {
-                  for (const rowArrayIdx of activeRowIndices) {
-                    const row = existingCharSec.rows[rowArrayIdx];
-                    const existed = Object.prototype.hasOwnProperty.call(row.cells, 'Color');
+                if (targetRowIndexSet.size > 0) {
+                  const prevSection = existingCharSec ? structuredClone(existingCharSec) : undefined;
+                  let charSec = existingCharSec;
+                  if (!charSec) {
+                    charSec = { name: 'Character', cells: {}, rows: [] };
+                    shape.sheet.sections[localCharKey] = charSec;
+                  }
+
+                  const sortedIndices = Array.from(targetRowIndexSet).sort((a, b) => a - b);
+                  for (const rowIdx of sortedIndices) {
                     const nextCell = createCell('Color', textColor, {
                       unit: 'COLOR',
                       formula: textFormula,
                     });
-                    undoEntries.push({
-                      shapeId,
-                      sectionKey: 'Character',
-                      rowArrayIdx,
-                      cellName: 'Color',
-                      existed,
-                      prevCell: existed ? structuredClone(row.cells.Color) : undefined,
-                      createdSection: false,
-                      createdRow: false,
-                    });
-                    planned.push({
-                      shapeId,
-                      sectionKey: 'Character',
-                      rowArrayIdx,
-                      cellName: 'Color',
-                      nextCell,
-                    });
-                    row.cells.Color = nextCell;
+                    const match = charSec.rows.find(
+                      (r, idx) => r.index === rowIdx || (r.index === undefined && idx === rowIdx),
+                    );
+                    if (match) {
+                      if (match.del !== true) {
+                        match.cells.Color = nextCell;
+                      }
+                    } else {
+                      charSec.rows.push({
+                        index: rowIdx,
+                        cells: { Color: nextCell },
+                      });
+                    }
                   }
-                } else if (shape.text?.some((r) => r.text.length > 0)) {
-                  const createdSection = !existingCharSec;
-                  let charSec = existingCharSec;
-                  if (!charSec) {
-                    charSec = { name: 'Character', cells: {}, rows: [] };
-                    shape.sheet.sections.Character = charSec;
-                  }
-                  const rowArrayIdx = charSec.rows.length;
-                  const nextCell = createCell('Color', textColor, {
-                    unit: 'COLOR',
-                    formula: textFormula,
-                  });
-                  charSec.rows.push({
-                    index: 0,
-                    cells: { Color: nextCell },
-                  });
+
                   undoEntries.push({
+                    kind: 'section',
                     shapeId,
-                    sectionKey: 'Character',
-                    rowArrayIdx,
-                    cellName: 'Color',
-                    existed: false,
-                    prevCell: undefined,
-                    createdSection,
-                    createdRow: true,
-                  });
-                  planned.push({
-                    shapeId,
-                    sectionKey: 'Character',
-                    rowArrayIdx,
-                    cellName: 'Color',
-                    nextCell,
-                    createSectionIfMissing: createdSection,
-                    createRowIndexZero: true,
+                    sectionKey: localCharKey,
+                    prevSection,
+                    nextSection: structuredClone(charSec),
                   });
                 }
               }
             }
             captured = true;
           } else {
-            for (const mut of planned) {
-              const shape = shapeMap.get(mut.shapeId);
+            for (const entry of undoEntries) {
+              const shape = shapeMap.get(entry.shapeId);
               if (!shape) continue;
-              if (!mut.sectionKey) {
-                shape.sheet.cells[mut.cellName] = structuredClone(mut.nextCell);
-                continue;
-              }
-              let charSec = shape.sheet.sections.Character;
-              if (!charSec && mut.createSectionIfMissing) {
-                charSec = { name: 'Character', cells: {}, rows: [] };
-                shape.sheet.sections.Character = charSec;
-              }
-              if (!charSec) continue;
-              if (mut.createRowIndexZero) {
-                charSec.rows.push({
-                  index: 0,
-                  cells: { [mut.cellName]: structuredClone(mut.nextCell) },
-                });
-              } else if (mut.rowArrayIdx !== undefined && charSec.rows[mut.rowArrayIdx]) {
-                charSec.rows[mut.rowArrayIdx].cells[mut.cellName] = structuredClone(mut.nextCell);
+              if (entry.kind === 'cell') {
+                shape.sheet.cells[entry.cellName] = structuredClone(entry.nextCell);
+              } else {
+                shape.sheet.sections[entry.sectionKey] = structuredClone(entry.nextSection);
               }
             }
           }
@@ -5459,31 +5448,16 @@ export const useEditorStore = create<EditorState>()((set, get) => {
             const shape = shapeMap.get(entry.shapeId);
             if (!shape) continue;
 
-            if (!entry.sectionKey) {
+            if (entry.kind === 'cell') {
               if (entry.existed && entry.prevCell) {
                 shape.sheet.cells[entry.cellName] = structuredClone(entry.prevCell);
               } else {
                 delete shape.sheet.cells[entry.cellName];
               }
-              continue;
-            }
-
-            if (entry.createdSection) {
-              delete shape.sheet.sections.Character;
-              continue;
-            }
-
-            const charSec = shape.sheet.sections.Character;
-            if (!charSec || entry.rowArrayIdx === undefined) continue;
-
-            if (entry.createdRow) {
-              charSec.rows.splice(entry.rowArrayIdx, 1);
-            } else if (entry.existed && entry.prevCell) {
-              charSec.rows[entry.rowArrayIdx].cells[entry.cellName] = structuredClone(
-                entry.prevCell,
-              );
+            } else if (entry.prevSection) {
+              shape.sheet.sections[entry.sectionKey] = structuredClone(entry.prevSection);
             } else {
-              delete charSec.rows[entry.rowArrayIdx].cells[entry.cellName];
+              delete shape.sheet.sections[entry.sectionKey];
             }
           }
 
@@ -6040,39 +6014,64 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
 
     sanitizeStencilColouring: () => {
-      const { doc, activePageId, selectedShapeIds } = get();
+      const { doc, activePageId } = get();
       const page = getPageById(doc, activePageId);
-      if (!page) return;
+      if (!page || page.shapes.length === 0) return;
+
+      const { doc: evalDoc } = evaluatePageCopy(doc, activePageId);
+      const evalPage = getPageById(evalDoc, activePageId);
+      const evalShapeMap = evalPage ? buildShapeMapRecursive(evalPage.shapes) : new Map<number, VShape>();
+
+      const sharedMasterIds = new Set<number>();
+      const collectMasterIds = (sh: VShape, out: Set<number>): void => {
+        if (sh.masterId !== undefined) out.add(sh.masterId);
+        sh.shapes.forEach((child) => collectMasterIds(child, out));
+      };
+      for (const p of doc.pages) {
+        if (p.id === activePageId) continue;
+        p.shapes.forEach((sh) => collectMasterIds(sh, sharedMasterIds));
+      }
+
       const prevShapes = structuredClone(page.shapes);
       const nextShapes = structuredClone(page.shapes);
-      const targets: VShape[] = [];
-      if (selectedShapeIds.length > 0) {
-        for (const id of selectedShapeIds) {
-          const t = findShapeRecursive(nextShapes, id);
-          if (t) targets.push(t);
-        }
-      } else {
-        targets.push(...nextShapes);
-      }
-      if (targets.length === 0) return;
 
-      const res = sanitizeColouring(targets, (sh) => findMasterShape(doc, sh));
+      const res = sanitizeColouring(nextShapes, {
+        findMaster: (sh) => findMasterShape(evalDoc, sh),
+        resolveEvaluatedCell: (sh, cellName, sectionKey, rowSelector) => {
+          const evalShape = evalShapeMap.get(sh.id);
+          if (!evalShape) return undefined;
+          return resolveShapeCell(evalDoc, evalShape, cellName, sectionKey, rowSelector)?.cell;
+        },
+        shouldSuppressInheritedRows: (sh) =>
+          sh.masterId !== undefined && sharedMasterIds.has(sh.masterId),
+      });
 
       const masterIds = new Set<number>();
-      const collect = (sh: VShape): void => {
-        if (sh.masterId !== undefined) masterIds.add(sh.masterId);
-        sh.shapes.forEach(collect);
-      };
-      targets.forEach(collect);
+      nextShapes.forEach((sh) => collectMasterIds(sh, masterIds));
+
       const prevMasters = doc.masters;
       const nextMasters = { ...doc.masters };
+      let masterFrozen = 0;
+      let masterActions = 0;
+      let masterFlags = 0;
+      let masterRemaining = 0;
       for (const mid of masterIds) {
+        if (sharedMasterIds.has(mid)) continue;
         const m = doc.masters[mid];
         if (!m) continue;
         const clone = structuredClone(m);
-        sanitizeColouring(clone.shapes);
+        const mr = sanitizeColouring(clone.shapes);
+        masterFrozen += mr.frozenCells;
+        masterActions += mr.removedActions;
+        masterFlags += mr.removedFlags;
+        masterRemaining += mr.remainingReferences;
         nextMasters[mid] = clone;
       }
+
+      const totalFrozen = res.frozenCells + masterFrozen;
+      const totalActions = res.removedActions + masterActions;
+      const totalFlags = res.removedFlags + masterFlags;
+      const totalRemaining = res.remainingReferences + masterRemaining;
 
       const pageId = activePageId;
       const cmd: Command<VDocument> = {
@@ -6096,10 +6095,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       commitDoc(nextDoc, pageId);
       set({
         statusMessage:
-          res.frozenCells + res.removedActions + res.removedFlags === 0
-            ? 'Sanitize Colouring: nothing to sanitize in this scope.'
-            : `Sanitize Colouring: froze ${res.frozenCells} cells, removed ${res.removedActions} actions and ${res.removedFlags} flags` +
-              (res.remainingReferences > 0 ? ` (${res.remainingReferences} references remain)` : '') +
+          totalFrozen + totalActions + totalFlags === 0
+            ? 'Sanitize Colouring: nothing to sanitize on this sheet.'
+            : `Sanitize Colouring: froze ${totalFrozen} cells, removed ${totalActions} actions and ${totalFlags} flags` +
+              (totalRemaining > 0 ? ` (${totalRemaining} references remain)` : '') +
               '.',
       });
     },
