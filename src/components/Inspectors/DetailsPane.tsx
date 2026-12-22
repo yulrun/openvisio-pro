@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FileText, Info } from 'lucide-react';
 import {
   PAPER_SIZES,
@@ -8,7 +8,9 @@ import {
 import {
   detectPageMeasurementSystem,
   DRAWING_SCALE_PRESETS,
+  formatCustomScaleEquation,
   matchDrawingScalePreset,
+  parseCustomDrawingScale,
   type DrawingScalePreset,
   type MeasurementSystem,
 } from '@/core/units/drawingScale';
@@ -159,7 +161,33 @@ export function DetailsPane() {
   );
   const pageScaleIn = activePage?.sheet.cells.PageScale?.numericValue ?? 1;
   const drawingScaleIn = activePage?.sheet.cells.DrawingScale?.numericValue ?? 1;
+  const pageScaleUnit = activePage?.sheet.cells.PageScale?.unit;
+  const drawingScaleUnit = activePage?.sheet.cells.DrawingScale?.unit;
   const ratioLabel = formatScaleRatio(drawingScaleIn, pageScaleIn);
+  const currentEquation = useMemo(
+    () =>
+      formatCustomScaleEquation(
+        pageScaleIn,
+        pageScaleUnit,
+        drawingScaleIn,
+        drawingScaleUnit,
+        uom,
+      ),
+    [pageScaleIn, pageScaleUnit, drawingScaleIn, drawingScaleUnit, uom],
+  );
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customScaleText, setCustomScaleText] = useState(currentEquation);
+  const [customScaleError, setCustomScaleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCustomScaleText(currentEquation);
+    setCustomScaleError(null);
+    if (matchedPreset !== null) {
+      setCustomOpen(false);
+    }
+  }, [activePage?.id, currentEquation, matchedPreset]);
+
+  const showCustomInput = customOpen || matchedPreset === null;
   const dimsSummary =
     uom === 'metric'
       ? `${formatCm(pageWidth)} × ${formatCm(pageHeight)} cm`
@@ -210,8 +238,16 @@ export function DetailsPane() {
 
   const handleScalePresetChange = (presetId: string) => {
     if (!activePage) return;
+    if (presetId === '__custom__') {
+      setCustomOpen(true);
+      setCustomScaleText(currentEquation);
+      setCustomScaleError(null);
+      return;
+    }
     const preset = filteredPresets.find((p) => p.id === presetId);
     if (!preset) return;
+    setCustomOpen(false);
+    setCustomScaleError(null);
     updatePageDocumentSetup(activePage.id, {
       pageScaleIn: preset.pageScaleIn,
       pageScaleFormula: preset.pageScaleFormula,
@@ -221,6 +257,27 @@ export function DetailsPane() {
       drawingScaleUnit: preset.drawingScaleUnit,
       drawingScaleType: preset.drawingScaleType,
       syncDimensionUnits: preset.defaultDimensionUnit,
+    });
+  };
+
+  const handleApplyCustomScale = () => {
+    if (!activePage) return;
+    const parsed = parseCustomDrawingScale(customScaleText, uom);
+    if (!parsed) {
+      setCustomScaleError('Use e.g. "1 in = 25 in" or "1 1/2 inch = 1.25 ft"');
+      return;
+    }
+    setCustomScaleError(null);
+    setCustomOpen(false);
+    updatePageDocumentSetup(activePage.id, {
+      pageScaleIn: parsed.pageScaleIn,
+      pageScaleFormula: parsed.pageScaleFormula,
+      pageScaleUnit: parsed.pageScaleUnit,
+      drawingScaleIn: parsed.drawingScaleIn,
+      drawingScaleFormula: parsed.drawingScaleFormula,
+      drawingScaleUnit: parsed.drawingScaleUnit,
+      drawingScaleType: parsed.drawingScaleType,
+      syncDimensionUnits: parsed.defaultDimensionUnit,
     });
   };
 
@@ -494,13 +551,8 @@ export function DetailsPane() {
               </label>
               <select
                 id="details-drawing-scale"
-                value={matchedPreset ? matchedPreset.id : '__custom__'}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (value !== '__custom__') {
-                    handleScalePresetChange(value);
-                  }
-                }}
+                value={showCustomInput ? '__custom__' : matchedPreset!.id}
+                onChange={(e) => handleScalePresetChange(e.target.value)}
                 className={inputClass}
               >
                 {filteredPresets.map((preset) => (
@@ -508,12 +560,50 @@ export function DetailsPane() {
                     {preset.label}
                   </option>
                 ))}
-                {matchedPreset === null && (
-                  <option value="__custom__" disabled>
-                    Custom ({ratioLabel})
-                  </option>
-                )}
+                <option value="__custom__">
+                  {matchedPreset === null ? `Custom (${ratioLabel})` : 'Custom…'}
+                </option>
               </select>
+
+              {showCustomInput && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center gap-1">
+                    <input
+                      id="details-custom-scale-input"
+                      type="text"
+                      value={customScaleText}
+                      onChange={(e) => {
+                        setCustomScaleText(e.target.value);
+                        if (customScaleError) setCustomScaleError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleApplyCustomScale();
+                        }
+                      }}
+                      placeholder="1 in = 25 in or 1 1/2 inch = 1.25 ft"
+                      aria-label="Custom drawing scale equation"
+                      className={inputClass}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyCustomScale}
+                      className="h-7 shrink-0 rounded-[2px] border border-[#2B579A] bg-[#2B579A] px-2 text-[10.5px] font-semibold text-white hover:bg-[#1E447E]"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  {customScaleError ? (
+                    <div className="text-[10px] text-[#A4262C]">{customScaleError}</div>
+                  ) : (
+                    <div className="text-[9.5px] text-[#605E5C]">
+                      Example: <code className="font-mono">1 in = 25 in</code> or{' '}
+                      <code className="font-mono">1 1/2 inch = 1.25 ft</code>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Summary */}

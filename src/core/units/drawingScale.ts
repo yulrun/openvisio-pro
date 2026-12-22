@@ -6,7 +6,13 @@
  */
 
 import { resolvePageCell } from '@/core/shapesheet/inheritance';
-import { parseMeasurement } from '@/core/units/units';
+import {
+  fromInternalUnit,
+  getUnitSuffix,
+  isLengthUnit,
+  normalizeUnit,
+  parseMeasurement,
+} from '@/core/units/units';
 import type { VCell, VPage, VisioUnit } from '@/types/visio';
 
 export type MeasurementSystem = 'imperial' | 'metric';
@@ -322,4 +328,133 @@ export function detectPageRulerSpec(page: VPage): {
     return { label: 'ft', inchesPerUnit: 12 };
   }
   return { label: 'in', inchesPerUnit: 1 };
+}
+
+export interface ParsedCustomDrawingScale {
+  pageScaleIn: number;
+  drawingScaleIn: number;
+  pageScaleFormula: string;
+  drawingScaleFormula: string;
+  pageScaleUnit: VisioUnit;
+  drawingScaleUnit: VisioUnit;
+  drawingScaleType: number;
+  defaultDimensionUnit: DimensionUnitKey;
+}
+
+function resolveDefaultDimUnitForScale(
+  pageScaleIn: number,
+  drawingScaleIn: number,
+  drawingUnit: VisioUnit,
+): DimensionUnitKey {
+  if (METRIC_UNITS.has(drawingUnit)) {
+    if (drawingUnit === 'MM') return 'mm';
+    if (drawingUnit === 'M') return 'm';
+    const ratio = drawingScaleIn / Math.max(pageScaleIn, EPSILON);
+    return ratio >= 25 ? 'm' : 'cm';
+  }
+  if (drawingUnit === 'FT' || drawingUnit === 'F.I') {
+    return 'ft-in';
+  }
+  const ratio = drawingScaleIn / Math.max(pageScaleIn, EPSILON);
+  return ratio >= 12 ? 'ft-in' : 'in';
+}
+
+function formatScaleSide(inches: number, unit: VisioUnit): string {
+  const displayVal = Number(fromInternalUnit(inches, unit).toFixed(6));
+  const suffix = getUnitSuffix(unit) || unit.toLowerCase();
+  return `${displayVal} ${suffix}`.trim();
+}
+
+/** Format a page's current scale as a human-editable equation like "1 in = 25 in". */
+export function formatCustomScaleEquation(
+  pageScaleIn: number,
+  pageScaleUnit: string | undefined,
+  drawingScaleIn: number,
+  drawingScaleUnit: string | undefined,
+  system: MeasurementSystem,
+): string {
+  const fallbackUnit: VisioUnit = system === 'metric' ? 'CM' : 'IN';
+  const normLeft = normalizeUnit(pageScaleUnit);
+  const normRight = normalizeUnit(drawingScaleUnit);
+  const leftUnit = normLeft && isLengthUnit(normLeft) ? normLeft : fallbackUnit;
+  const rightUnit = normRight && isLengthUnit(normRight) ? normRight : fallbackUnit;
+  return `${formatScaleSide(pageScaleIn, leftUnit)} = ${formatScaleSide(drawingScaleIn, rightUnit)}`;
+}
+
+/**
+ * Parse a custom drawing scale equation such as:
+ *   "1 in = 25 in"
+ *   "1 1/2 inch = 1.25 ft"
+ *   "2 cm = 5 m"
+ *   "1:25"
+ * Returns null if the input is invalid or non-positive.
+ */
+export function parseCustomDrawingScale(
+  input: string,
+  system: MeasurementSystem,
+): ParsedCustomDrawingScale | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  const defaultUnit: VisioUnit = system === 'metric' ? 'CM' : 'IN';
+
+  if (trimmed.includes('=')) {
+    const parts = trimmed.split('=');
+    if (parts.length !== 2) return null;
+    const leftRaw = parts[0].trim();
+    const rightRaw = parts[1].trim();
+    if (!leftRaw || !rightRaw) return null;
+
+    const left = parseMeasurement(leftRaw, defaultUnit);
+    const right = parseMeasurement(rightRaw, defaultUnit);
+    if (
+      !Number.isFinite(left.value) ||
+      !Number.isFinite(right.value) ||
+      left.value <= 0 ||
+      right.value <= 0 ||
+      !isLengthUnit(left.unit) ||
+      !isLengthUnit(right.unit)
+    ) {
+      return null;
+    }
+
+    const isMetric = METRIC_UNITS.has(left.unit) || METRIC_UNITS.has(right.unit);
+    const isOneToOne = Math.abs(right.value / left.value - 1) < 1e-6;
+    return {
+      pageScaleIn: left.value,
+      drawingScaleIn: right.value,
+      pageScaleFormula: formatScaleSide(left.value, left.unit),
+      drawingScaleFormula: formatScaleSide(right.value, right.unit),
+      pageScaleUnit: left.unit,
+      drawingScaleUnit: right.unit,
+      drawingScaleType: isMetric ? 4 : isOneToOne ? 0 : 1,
+      defaultDimensionUnit: resolveDefaultDimUnitForScale(left.value, right.value, right.unit),
+    };
+  }
+
+  if (trimmed.includes(':')) {
+    const parts = trimmed.split(':');
+    if (parts.length !== 2) return null;
+    const leftNum = Number(parts[0].trim());
+    const rightNum = Number(parts[1].trim());
+    if (!Number.isFinite(leftNum) || !Number.isFinite(rightNum) || leftNum <= 0 || rightNum <= 0) {
+      return null;
+    }
+    const left = parseMeasurement(`${leftNum} ${getUnitSuffix(defaultUnit)}`, defaultUnit);
+    const right = parseMeasurement(`${rightNum} ${getUnitSuffix(defaultUnit)}`, defaultUnit);
+    const isMetric = METRIC_UNITS.has(defaultUnit);
+    const isOneToOne = Math.abs(right.value / left.value - 1) < 1e-6;
+    return {
+      pageScaleIn: left.value,
+      drawingScaleIn: right.value,
+      pageScaleFormula: formatScaleSide(left.value, defaultUnit),
+      drawingScaleFormula: formatScaleSide(right.value, defaultUnit),
+      pageScaleUnit: defaultUnit,
+      drawingScaleUnit: defaultUnit,
+      drawingScaleType: isMetric ? 4 : isOneToOne ? 0 : 1,
+      defaultDimensionUnit: resolveDefaultDimUnitForScale(left.value, right.value, defaultUnit),
+    };
+  }
+
+  return null;
 }
