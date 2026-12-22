@@ -30,6 +30,7 @@ export interface DrawingScalePreset {
   drawingScaleUnit: VisioUnit;
   drawingScaleType: number;
   defaultDimensionUnit: DimensionUnitKey;
+  defaultScaleGridWithDrawing?: boolean;
 }
 
 const CM_IN = 1 / 2.54;
@@ -42,7 +43,7 @@ export const DRAWING_SCALE_PRESETS: readonly DrawingScalePreset[] = [
   {
     id: '1:1',
     system: 'imperial',
-    label: '1:1 (No Scale)',
+    label: 'Standard (1:1)',
     pageScaleIn: 1,
     drawingScaleIn: 1,
     pageScaleFormula: '1 in',
@@ -51,6 +52,20 @@ export const DRAWING_SCALE_PRESETS: readonly DrawingScalePreset[] = [
     drawingScaleUnit: 'IN',
     drawingScaleType: 0,
     defaultDimensionUnit: 'in',
+  },
+  {
+    id: 'rack-layouts',
+    system: 'imperial',
+    label: 'Rack Layouts (1" = 1.5")',
+    pageScaleIn: 1,
+    drawingScaleIn: 1.5,
+    pageScaleFormula: '1 in',
+    drawingScaleFormula: '1.5 in',
+    pageScaleUnit: 'IN',
+    drawingScaleUnit: 'IN',
+    drawingScaleType: 1,
+    defaultDimensionUnit: 'in',
+    defaultScaleGridWithDrawing: true,
   },
   {
     id: '1:2',
@@ -134,7 +149,7 @@ export const DRAWING_SCALE_PRESETS: readonly DrawingScalePreset[] = [
   {
     id: '1:1-metric',
     system: 'metric',
-    label: '1:1 (No Scale — cm)',
+    label: 'Standard (1:1 — cm)',
     pageScaleIn: CM_IN,
     drawingScaleIn: CM_IN,
     pageScaleFormula: '1 cm',

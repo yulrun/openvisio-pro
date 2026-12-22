@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DRAWING_SCALE_PRESETS,
   formatCustomScaleEquation,
+  matchDrawingScalePreset,
   parseCustomDrawingScale,
 } from '@/core/units/drawingScale';
 import { computeDynamicGrid } from '@/core/units/units';
@@ -99,5 +101,32 @@ describe('custom drawing scale parser', () => {
     store.setScaleGridWithDrawing(true);
     expect(useEditorStore.getState().scaleGridWithDrawing).toBe(true);
     store.setScaleGridWithDrawing(false);
+  });
+
+  it('includes Standard (1:1) and Rack Layouts (1" = 1.5") presets with default grid scaling on Rack Layouts', () => {
+    const standard = DRAWING_SCALE_PRESETS.find((p) => p.id === '1:1');
+    expect(standard?.label).toBe('Standard (1:1)');
+
+    const rackLayouts = DRAWING_SCALE_PRESETS.find((p) => p.id === 'rack-layouts');
+    expect(rackLayouts).toBeDefined();
+    expect(rackLayouts!.label).toBe('Rack Layouts (1" = 1.5")');
+    expect(rackLayouts!.pageScaleIn).toBe(1);
+    expect(rackLayouts!.drawingScaleIn).toBe(1.5);
+    expect(rackLayouts!.defaultScaleGridWithDrawing).toBe(true);
+
+    const st = useEditorStore.getState();
+    st.newDocument('blank');
+    const pid = useEditorStore.getState().activePageId;
+    st.updatePageDocumentSetup(pid, {
+      pageScaleIn: rackLayouts!.pageScaleIn,
+      pageScaleFormula: rackLayouts!.pageScaleFormula,
+      pageScaleUnit: rackLayouts!.pageScaleUnit,
+      drawingScaleIn: rackLayouts!.drawingScaleIn,
+      drawingScaleFormula: rackLayouts!.drawingScaleFormula,
+      drawingScaleUnit: rackLayouts!.drawingScaleUnit,
+      drawingScaleType: rackLayouts!.drawingScaleType,
+    });
+    const page = useEditorStore.getState().doc.pages.find((p) => p.id === pid)!;
+    expect(matchDrawingScalePreset(page)?.id).toBe('rack-layouts');
   });
 });

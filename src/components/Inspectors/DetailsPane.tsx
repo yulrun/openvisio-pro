@@ -250,6 +250,9 @@ export function DetailsPane() {
     if (!preset) return;
     setCustomOpen(false);
     setCustomScaleError(null);
+    if (preset.defaultScaleGridWithDrawing !== undefined) {
+      setScaleGridWithDrawing(preset.defaultScaleGridWithDrawing);
+    }
     updatePageDocumentSetup(activePage.id, {
       pageScaleIn: preset.pageScaleIn,
       pageScaleFormula: preset.pageScaleFormula,

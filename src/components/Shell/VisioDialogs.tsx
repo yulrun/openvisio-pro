@@ -72,6 +72,7 @@ export function PageSetupDialog() {
   const activePageId = useEditorStore((s) => s.activePageId);
   const updatePageCell = useEditorStore((s) => s.updatePageCell);
   const updatePageDocumentSetup = useEditorStore((s) => s.updatePageDocumentSetup);
+  const setScaleGridWithDrawing = useEditorStore((s) => s.setScaleGridWithDrawing);
   const setPageBackground = useEditorStore((s) => s.setPageBackground);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
@@ -197,6 +198,9 @@ export function PageSetupDialog() {
 
   const handleApply = () => {
     const preset = DRAWING_SCALE_PRESETS.find((p) => p.id === scalePreset) ?? DRAWING_SCALE_PRESETS[0];
+    if (preset.defaultScaleGridWithDrawing !== undefined) {
+      setScaleGridWithDrawing(preset.defaultScaleGridWithDrawing);
+    }
     const paperKind = resolvePaperKindForSize(paperSize, orientation);
     const resizeTypeVal = autoSize ? 1 : 2;
     updatePageDocumentSetup(page.id, {
