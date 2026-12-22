@@ -60,7 +60,8 @@ import {
   isGuarded,
   ShapeSheetEvaluator,
 } from '@/core/shapesheet/evaluator';
-import { resolveEffectiveSections, resolveShapeCell } from '@/core/shapesheet/inheritance';
+import { findMasterShape, resolveEffectiveSections, resolveShapeCell } from '@/core/shapesheet/inheritance';
+import { sanitizeColouring } from '@/core/shapesheet/sanitizeColouring';
 import {
   applyCharFormatToShapeRange,
   type CharFormatPatch,
@@ -1620,6 +1621,10 @@ export interface EditorState {
   createCustomStencil: (title: string) => VStencil;
   addSelectedShapeToStencil: (stencilId: string, name?: string) => void;
   addStencilSectionHeader: (stencilId: string, label: string, insertIndex?: number) => VMaster | null;
+  /** Freeze flag-driven colours then strip Installing/Removing/Verification actions + IsFor* flags (selection, else whole page). */
+  sanitizeStencilColouring: () => void;
+  /** Same sanitizing applied to every user-opened (non built-in) stencil's masters. */
+  sanitizeOpenStencilsColouring: () => void;
   renameStencilMaster: (stencilId: string, masterId: number, nextLabel: string) => void;
   deleteStencilMaster: (stencilId: string, masterId: number) => void;
   moveStencilMaster: (
@@ -6031,6 +6036,99 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           s.id === stencilId ? { ...s, masters: [...s.masters, master] } : s,
         ),
         statusMessage: `Added "${masterName}" to stencil "${stencil.title}".`,
+      });
+    },
+
+    sanitizeStencilColouring: () => {
+      const { doc, activePageId, selectedShapeIds } = get();
+      const page = getPageById(doc, activePageId);
+      if (!page) return;
+      const prevShapes = structuredClone(page.shapes);
+      const nextShapes = structuredClone(page.shapes);
+      const targets: VShape[] = [];
+      if (selectedShapeIds.length > 0) {
+        for (const id of selectedShapeIds) {
+          const t = findShapeRecursive(nextShapes, id);
+          if (t) targets.push(t);
+        }
+      } else {
+        targets.push(...nextShapes);
+      }
+      if (targets.length === 0) return;
+
+      const res = sanitizeColouring(targets, (sh) => findMasterShape(doc, sh));
+
+      const masterIds = new Set<number>();
+      const collect = (sh: VShape): void => {
+        if (sh.masterId !== undefined) masterIds.add(sh.masterId);
+        sh.shapes.forEach(collect);
+      };
+      targets.forEach(collect);
+      const prevMasters = doc.masters;
+      const nextMasters = { ...doc.masters };
+      for (const mid of masterIds) {
+        const m = doc.masters[mid];
+        if (!m) continue;
+        const clone = structuredClone(m);
+        sanitizeColouring(clone.shapes);
+        nextMasters[mid] = clone;
+      }
+
+      const pageId = activePageId;
+      const cmd: Command<VDocument> = {
+        label: 'Sanitize Stencil Colouring',
+        execute(d) {
+          const i = d.pages.findIndex((p) => p.id === pageId);
+          if (i === -1) return d;
+          const pages = d.pages.slice();
+          pages[i] = { ...d.pages[i], shapes: structuredClone(nextShapes) };
+          return { ...d, pages, masters: nextMasters };
+        },
+        undo(d) {
+          const i = d.pages.findIndex((p) => p.id === pageId);
+          if (i === -1) return d;
+          const pages = d.pages.slice();
+          pages[i] = { ...d.pages[i], shapes: structuredClone(prevShapes) };
+          return { ...d, pages, masters: prevMasters };
+        },
+      };
+      const nextDoc = commandStack.execute(cmd, doc);
+      commitDoc(nextDoc, pageId);
+      set({
+        statusMessage:
+          res.frozenCells + res.removedActions + res.removedFlags === 0
+            ? 'Sanitize Colouring: nothing to sanitize in this scope.'
+            : `Sanitize Colouring: froze ${res.frozenCells} cells, removed ${res.removedActions} actions and ${res.removedFlags} flags` +
+              (res.remainingReferences > 0 ? ` (${res.remainingReferences} references remain)` : '') +
+              '.',
+      });
+    },
+
+    sanitizeOpenStencilsColouring: () => {
+      const { stencils } = get();
+      let frozen = 0;
+      let actions = 0;
+      let flags = 0;
+      let count = 0;
+      const next = stencils.map((st) => {
+        if (st.id.startsWith('builtin-')) return st;
+        count += 1;
+        const masters = st.masters.map((m) => {
+          const clone = structuredClone(m);
+          const r = sanitizeColouring(clone.shapes);
+          frozen += r.frozenCells;
+          actions += r.removedActions;
+          flags += r.removedFlags;
+          return clone;
+        });
+        return { ...st, masters };
+      });
+      set({
+        stencils: next,
+        statusMessage:
+          count === 0
+            ? 'Sanitize Colouring: no opened (non built-in) stencils to sanitize.'
+            : `Sanitize Colouring (${count} stencil${count === 1 ? '' : 's'}): froze ${frozen} cells, removed ${actions} actions and ${flags} flags. Export the stencil to save it.`,
       });
     },
 

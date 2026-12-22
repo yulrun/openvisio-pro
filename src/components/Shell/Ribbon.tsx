@@ -432,6 +432,8 @@ export function Ribbon() {
   const flipSelectedShapes = useEditorStore((s) => s.flipSelectedShapes);
 
   const addPage = useEditorStore((s) => s.addPage);
+  const sanitizeStencilColouring = useEditorStore((s) => s.sanitizeStencilColouring);
+  const sanitizeOpenStencilsColouring = useEditorStore((s) => s.sanitizeOpenStencilsColouring);
   const addShape = useEditorStore((s) => s.addShape);
   const addShapeDataRow = useEditorStore((s) => s.addShapeDataRow);
   const stencils = useEditorStore((s) => s.stencils);
@@ -1999,6 +2001,26 @@ export function Ribbon() {
                     </button>
                   ))}
                 </div>
+              </div>
+            </RibbonGroup>
+
+            {/* Tooling */}
+            <RibbonGroup title="Tooling">
+              <div className="flex items-center gap-0.5">
+                <RibbonBtn
+                  icon={<Sparkles className="h-[18px] w-[18px]" />}
+                  label="Sanitize Sheet"
+                  title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours to their current values, then removes those actions and the IsFor* flags. Applies to the selection, or the whole page if nothing is selected."
+                  onClick={() => sanitizeStencilColouring()}
+                  compact
+                />
+                <RibbonBtn
+                  icon={<Sparkles className="h-[18px] w-[18px]" />}
+                  label="Sanitize Stencils"
+                  title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
+                  onClick={() => sanitizeOpenStencilsColouring()}
+                  compact
+                />
               </div>
             </RibbonGroup>
 

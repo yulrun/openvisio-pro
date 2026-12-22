@@ -45,3 +45,24 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(3, 4);
   });
 });
+
+describe.skipIf(!fs.existsSync(FILE))('sanitize colouring', () => {
+  it('freezes colours to flagged value then removes actions and flags', async () => {
+    const { stencil } = await loadStencilFromBytes(new Uint8Array(fs.readFileSync(FILE)), 'TDP - Rack Items.vssx');
+    const m = stencil.masters.find((x) => x.name.includes('Fiber Rack'))!;
+    useEditorStore.getState().newDocument('blank');
+    const shape = useEditorStore.getState().dropMaster(m, 8, 5)!;
+    const pid = useEditorStore.getState().activePageId;
+    const find = () =>
+      useEditorStore.getState().doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
+    const dump = (sh: ReturnType<typeof find>): string => JSON.stringify(sh);
+    expect(dump(find())).toMatch(/IsForInstall/);
+    const child = find().shapes[0];
+    const colorBefore = child.sheet.cells.LineColor?.value;
+    useEditorStore.getState().selectShapes([shape.id]);
+    useEditorStore.getState().sanitizeStencilColouring();
+    expect(dump(find())).not.toMatch(/IsFor(Install|Remove|Verification)/);
+    expect(find().shapes[0].sheet.cells.LineColor?.value).toBe(colorBefore);
+    expect(find().shapes[0].sheet.cells.LineColor?.formula).toBeUndefined();
+  });
+});
