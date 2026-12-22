@@ -3162,6 +3162,23 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         }
       }
 
+      // Drop the pin shift on locked axes (e.g. LockWidth racks dragged by a corner handle)
+      let adjPinX = patch.pinX;
+      let adjPinY = patch.pinY;
+      {
+        const ang = readNumCell(shape, 'Angle', 0);
+        const c0 = Math.cos(ang);
+        const s0 = Math.sin(ang);
+        const dxp = (patch.pinX ?? readNumCell(shape, 'PinX', 0)) - readNumCell(shape, 'PinX', 0);
+        const dyp = (patch.pinY ?? readNumCell(shape, 'PinY', 0)) - readNumCell(shape, 'PinY', 0);
+        let lx = dxp * c0 + dyp * s0;
+        let ly = -dxp * s0 + dyp * c0;
+        if (nextW === undefined) lx = 0;
+        if (nextH === undefined) ly = 0;
+        if (patch.pinX !== undefined) adjPinX = readNumCell(shape, 'PinX', 0) + lx * c0 - ly * s0;
+        if (patch.pinY !== undefined) adjPinY = readNumCell(shape, 'PinY', 0) + lx * s0 + ly * c0;
+      }
+
       const mergeKey = options?.mergeKey;
       const cmds: Command<VDocument>[] = [];
       const target = { kind: 'shape' as const, pageId: activePageId, shapeId };
@@ -3263,16 +3280,16 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         return true;
       };
 
-      if (patch.pinX !== undefined && !isGuarded(shape.sheet.cells.PinX?.formula)) {
+      if (adjPinX !== undefined && !isGuarded(shape.sheet.cells.PinX?.formula)) {
         cmds.push(
-          createSetCellCommand(target, 'PinX', createCell('PinX', patch.pinX, { unit: 'IN', formula: fmtIn(patch.pinX) }), {
+          createSetCellCommand(target, 'PinX', createCell('PinX', adjPinX, { unit: 'IN', formula: fmtIn(adjPinX) }), {
             mergeKey,
           }),
         );
       }
-      if (patch.pinY !== undefined && !isGuarded(shape.sheet.cells.PinY?.formula)) {
+      if (adjPinY !== undefined && !isGuarded(shape.sheet.cells.PinY?.formula)) {
         cmds.push(
-          createSetCellCommand(target, 'PinY', createCell('PinY', patch.pinY, { unit: 'IN', formula: fmtIn(patch.pinY) }), {
+          createSetCellCommand(target, 'PinY', createCell('PinY', adjPinY, { unit: 'IN', formula: fmtIn(adjPinY) }), {
             mergeKey,
           }),
         );
@@ -3311,7 +3328,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       commitDoc(current, activePageId);
 
       // Clamped SETATREF resize: re-anchor the opposite edge using the actual size.
-      if (usedSetAtRef && (patch.pinX !== undefined || patch.pinY !== undefined)) {
+      if (usedSetAtRef && (adjPinX !== undefined || adjPinY !== undefined)) {
         const s2doc = get().doc;
         const p2 = getPageById(s2doc, activePageId);
         const s2 = p2 ? findShapeRecursive(p2.shapes, shapeId) : undefined;
@@ -3322,8 +3339,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           const fy = nextH !== undefined && Math.abs(nextH - curH) > 1e-9 ? (ah - curH) / (nextH - curH) : 1;
           const f = Math.abs(fx - 1) > 1e-6 ? fx : fy;
           if (Math.abs(f - 1) > 1e-6 && Number.isFinite(f)) {
-            const fixX = patch.pinX !== undefined ? curPinX + (patch.pinX - curPinX) * f : undefined;
-            const fixY = patch.pinY !== undefined ? curPinY + (patch.pinY - curPinY) * f : undefined;
+            const fixX = adjPinX !== undefined ? curPinX + (adjPinX - curPinX) * f : undefined;
+            const fixY = adjPinY !== undefined ? curPinY + (adjPinY - curPinY) * f : undefined;
             const fixCmds: Command<VDocument>[] = [];
             if (fixX !== undefined && !isGuarded(shape.sheet.cells.PinX?.formula)) {
               fixCmds.push(createSetCellCommand(target, 'PinX', createCell('PinX', fixX, { unit: 'IN', formula: fmtIn(fixX) }), { mergeKey }));
