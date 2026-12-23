@@ -4,6 +4,8 @@
  * Safe to import in Node/Vitest environments where `window` and `document` are undefined.
  */
 
+import { recordRecentFile } from '@/utils/recentFilesStorage';
+
 interface FileSystemWritableFileStreamLike {
   write: (data: Blob | BufferSource | string) => Promise<void>;
   close: () => Promise<void>;
@@ -14,6 +16,9 @@ export interface FileSystemFileHandleLike {
   readonly name: string;
   getFile: () => Promise<File>;
   createWritable: () => Promise<FileSystemWritableFileStreamLike>;
+  queryPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  isSameEntry?: (other: FileSystemFileHandleLike) => Promise<boolean>;
 }
 
 interface FilePickerAcceptTypeLike {
@@ -188,6 +193,11 @@ export async function openFileWithPicker(): Promise<OpenFilePickerResult | null 
     }
     const file = await handle.getFile();
     setActiveFileHandle(handle);
+    void recordRecentFile({
+      fileName: file.name,
+      sizeBytes: file.size,
+      handle,
+    });
     return { file, handle };
   } catch (err) {
     if (isAbortError(err)) {
@@ -268,7 +278,13 @@ export async function saveBytesWithPicker(
     await writable.write(copy);
     await writable.close();
     setActiveFileHandle(handle);
-    return { saved: true, fileName: handle.name || suggestedName, method: 'picker' };
+    const savedName = handle.name || suggestedName;
+    void recordRecentFile({
+      fileName: savedName,
+      sizeBytes: copy.byteLength,
+      handle,
+    });
+    return { saved: true, fileName: savedName, method: 'picker' };
   } catch (err) {
     if (isAbortError(err)) {
       return { saved: false, fileName: suggestedName, method: 'cancelled' };

@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCopy,
+  Clock,
   Download,
   FileCode2,
   FileImage,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Tags,
   Trash2,
+  X,
 } from 'lucide-react';
 import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import {
@@ -50,9 +52,20 @@ import {
   clearActiveFileHandle,
   openFileWithPicker,
   saveBytesWithPicker,
+  setActiveFileHandle,
   supportsFileSystemAccess,
   triggerFallbackDownload,
+  type FileSystemFileHandleLike,
 } from '@/utils/fileSystemAccess';
+import {
+  clearRecentFiles,
+  listRecentFiles,
+  openRecentFileHandle,
+  RECENT_FILES_UPDATED_EVENT,
+  recordRecentFile,
+  removeRecentFile,
+  type RecentFileRecord,
+} from '@/utils/recentFilesStorage';
 
 export type BackstageSection = 'info' | 'new' | 'open' | 'save' | 'export';
 
@@ -167,6 +180,8 @@ export function BackstageMenu() {
   const [newPropValue, setNewPropValue] = useState('');
   const [copiedLog, setCopiedLog] = useState(false);
   const [recoverySnapshots, setRecoverySnapshots] = useState<AutoSaveSnapshotRecord[]>([]);
+  const [recentFiles, setRecentFiles] = useState<RecentFileRecord[]>([]);
+  const [recentWarning, setRecentWarning] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -279,6 +294,22 @@ export function BackstageMenu() {
     };
   }, [showBackstage, section]);
 
+  useEffect(() => {
+    if (!showBackstage || section !== 'open') return;
+    let cancelled = false;
+    const refresh = () => {
+      void listRecentFiles().then((records) => {
+        if (!cancelled) setRecentFiles(records);
+      });
+    };
+    refresh();
+    window.addEventListener(RECENT_FILES_UPDATED_EVENT, refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(RECENT_FILES_UPDATED_EVENT, refresh);
+    };
+  }, [showBackstage, section]);
+
   if (!showBackstage) return null;
 
   const activePage = doc.pages.find((p) => p.id === activePageId) ?? doc.pages[0];
@@ -299,6 +330,7 @@ export function BackstageMenu() {
   };
 
   const handleBrowseOpen = async () => {
+    setRecentWarning(null);
     const picked = await openFileWithPicker();
     if (picked === undefined) {
       fileInputRef.current?.click();
@@ -308,6 +340,81 @@ export function BackstageMenu() {
       return;
     }
     await handleOpenFile(picked.file);
+  };
+
+  const handleDropOpen = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    setRecentWarning(null);
+
+    const item = e.dataTransfer.items?.[0] as
+      | (DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> })
+      | undefined;
+
+    if (item && typeof item.getAsFileSystemHandle === 'function') {
+      try {
+        const rawHandle = await item.getAsFileSystemHandle();
+        if (rawHandle && rawHandle.kind === 'file') {
+          const handle = rawHandle as unknown as FileSystemFileHandleLike;
+          const file = await handle.getFile();
+          setActiveFileHandle(handle);
+          void recordRecentFile({ fileName: file.name, sizeBytes: file.size, handle });
+          await handleOpenFile(file);
+          return;
+        }
+      } catch {
+        // Fall through to standard DataTransfer file access.
+      }
+    }
+
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      clearActiveFileHandle();
+      await handleOpenFile(file);
+    }
+  };
+
+  const handleOpenRecent = async (record: RecentFileRecord) => {
+    setRecentWarning(null);
+    setBusyLabel(`Opening ${record.fileName}...`);
+    try {
+      const result = await openRecentFileHandle(record);
+      if (!result.ok) {
+        await removeRecentFile(record.id);
+        const warningMsg = `Could not open "${record.fileName}" from its saved folder (${result.reason}). Removed from Recent Files.`;
+        setRecentWarning(warningMsg);
+        setStatusMessage(warningMsg);
+        return;
+      }
+
+      setActiveFileHandle(result.handle);
+      await openFileBytes(result.bytes, result.file.name);
+      void recordRecentFile({
+        fileName: result.file.name,
+        sizeBytes: result.file.size,
+        handle: result.handle,
+      });
+      setShowBackstage(false);
+    } catch (err) {
+      await removeRecentFile(record.id);
+      const reason = err instanceof Error ? err.message : String(err);
+      const warningMsg = `Could not open "${record.fileName}" (${reason}). Removed from Recent Files.`;
+      setRecentWarning(warningMsg);
+      setStatusMessage(warningMsg);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleRemoveRecent = async (record: RecentFileRecord) => {
+    await removeRecentFile(record.id);
+    setStatusMessage(`Removed "${record.fileName}" from Recent Files.`);
+  };
+
+  const handleClearRecent = async () => {
+    await clearRecentFiles();
+    setRecentWarning(null);
+    setStatusMessage('Cleared Recent Files list.');
   };
 
   const handleSave = async () => {
@@ -585,16 +692,8 @@ export function BackstageMenu() {
                   setIsDraggingFile(true);
                 }}
                 onDragLeave={() => setIsDraggingFile(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFile(false);
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) {
-                    clearActiveFileHandle();
-                    void handleOpenFile(file);
-                  }
-                }}
-                className={`mt-6 flex flex-col items-center justify-center rounded border-2 border-dashed px-6 py-12 text-center transition-colors ${
+                onDrop={(e) => void handleDropOpen(e)}
+                className={`mt-6 flex flex-col items-center justify-center rounded border-2 border-dashed px-6 py-10 text-center transition-colors ${
                   isDraggingFile
                     ? 'border-[#2B579A] bg-[#E1ECFA]/60'
                     : 'border-[#C8C6C4] bg-[#FAF9F8]'
@@ -618,6 +717,91 @@ export function BackstageMenu() {
                 >
                   Browse Computer...
                 </button>
+              </div>
+
+              <div className="mt-5 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-[#2B579A]" />
+                    <h2 className="text-[13px] font-semibold text-[#201F1E]">Recent Files</h2>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={recentFiles.length === 0}
+                    onClick={() => void handleClearRecent()}
+                    className="inline-flex items-center gap-1 rounded border border-[#C8C6C4] bg-white px-2 py-0.5 text-[11px] font-medium text-[#A4262C] hover:border-[#D13438] hover:bg-[#FDE7E9] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear All
+                  </button>
+                </div>
+
+                {recentWarning && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start justify-between gap-2 rounded border border-[#D97706]/50 bg-[#FEF3C7] px-3 py-2 text-[11px] text-[#78350F]"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B45309]" />
+                      <span>{recentWarning}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRecentWarning(null)}
+                      aria-label="Dismiss warning"
+                      className="rounded p-0.5 text-[#92400E] hover:bg-[#FDE68A]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {recentFiles.length === 0 ? (
+                  <p className="mt-2.5 text-[11px] text-[#605E5C]">
+                    No recent files recorded yet. Files opened or saved with the native file picker
+                    keep their folder access here for quick reopening.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-[#E1DFDD] rounded border border-[#D2D0CE] bg-white">
+                    {recentFiles.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-[#F3F2F1]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenRecent(entry)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <FileText className="h-4 w-4 shrink-0 text-[#2B579A]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[12px] font-medium text-[#201F1E]">
+                              {entry.fileName}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-[#605E5C]">
+                              <span>Opened {new Date(entry.lastOpenedAt).toLocaleString()}</span>
+                              {typeof entry.sizeBytes === 'number' && (
+                                <span>• {Math.max(1, Math.round(entry.sizeBytes / 1024))} KB</span>
+                              )}
+                              <span className="rounded bg-[#E1ECFA] px-1.5 py-0.2 font-medium text-[#2B579A]">
+                                Folder saved
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveRecent(entry)}
+                          title={`Remove "${entry.fileName}" from Recent Files`}
+                          aria-label={`Remove ${entry.fileName} from Recent Files`}
+                          className="rounded p-1 text-[#605E5C] hover:bg-[#FDE7E9] hover:text-[#A4262C]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">

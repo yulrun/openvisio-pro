@@ -193,3 +193,10 @@
 - `src/components/Shell/Ribbon.tsx`: Updated `Sanitize Sheet` tooltip to reflect full-sheet scope.
 - `tests/sanitizeColouring.test.ts`: Added 6 regression tests (synthetic + `TWR PRI.vsdx` + all 10 reference `.vssx` stencils yielding 0 remaining `IsFor*` references).
 - Verified: `npm run typecheck` (0 errors), `npm run test` (29/29 files, 384/384 passed), `npm run build` (1.79s).
+
+## Pass 22 — Recent Files in File > Open with Persisted Folder Handles
+- `src/utils/recentFilesStorage.ts`: Added IndexedDB storage (`openvisio-recent-files-db`) persisting `FileSystemFileHandle` references (which retain folder/file access across sessions in Chromium browsers), deduplicating via `isSameEntry`, capping at 12 entries, and providing `openRecentFileHandle` with permission checks and graceful failure handling.
+- `src/utils/fileSystemAccess.ts`: Automatically records opened (`showOpenFilePicker`) and saved (`showSaveFilePicker`) file handles into Recent Files.
+- `src/components/Shell/BackstageMenu.tsx`: Added the **Recent Files** list to **File -> Open** (plus `getAsFileSystemHandle` support on drag-and-drop). Clicking a recent entry reopens it directly from its saved folder; if the file was moved/deleted or access is denied, a warning banner + status message is shown and the broken entry is automatically cleared from the list.
+- `tests/recentFiles.test.ts`: Added 4 unit tests covering sorting, handle permission/reopening, missing/denied error handling, and IndexedDB CRUD/dedup.
+- Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 399/399 passed), `npm run build` (1.76s).
