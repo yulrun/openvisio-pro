@@ -5569,7 +5569,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         return getGeometrySections(d, shape).some((sec) => !cellIsTruthy(sec.cells.NoFill));
       };
 
-      const getEffectiveCharColorHexes = (d: VDocument, shape: VShape): string[] => {
+      const getEffectiveCharRowIndices = (d: VDocument, shape: VShape): number[] => {
         const effSections = resolveEffectiveSections(d, shape);
         const effChar =
           effSections.Character ??
@@ -5583,17 +5583,31 @@ export const useEditorStore = create<EditorState>()((set, get) => {
             if (!r.del) rowIndices.add(r.index ?? idx);
           });
         }
-        if (hasText && rowIndices.size === 0) rowIndices.add(0);
-        const out: string[] = [];
-        for (const ix of rowIndices) {
-          const cell = resolveShapeCell(d, shape, 'Color', 'Character', ix)?.cell;
-          const hex = normalizeColorHex(d, cell?.value);
-          if (hex) out.push(hex);
+        const localCharKey = Object.prototype.hasOwnProperty.call(shape.sheet.sections, 'Character')
+          ? 'Character'
+          : (Object.entries(shape.sheet.sections).find(([, s]) => s.name === 'Character')?.[0] ??
+            'Character');
+        const existingCharSec = shape.sheet.sections[localCharKey];
+        if (existingCharSec) {
+          existingCharSec.rows.forEach((r, idx) => {
+            if (!r.del) rowIndices.add(r.index ?? idx);
+          });
         }
-        return out;
+        if (hasText && rowIndices.size === 0) rowIndices.add(0);
+        return Array.from(rowIndices).sort((a, b) => a - b);
       };
 
-      const shapeMatchesFrom = (d: VDocument, shape: VShape): boolean => {
+      const coloredNonDefaultPresets = SHAPE_STYLE_PRESETS.filter((p) => p.label !== 'Default');
+      const coloredLinesAndTexts = new Set(
+        coloredNonDefaultPresets.flatMap((p) => [p.line.toUpperCase(), p.text.toUpperCase()]),
+      );
+      const coloredFills = new Set(coloredNonDefaultPresets.map((p) => p.fill.toUpperCase()));
+
+      const getShapeStyleMatchInfo = (
+        d: VDocument,
+        shape: VShape,
+        preset: (typeof SHAPE_STYLE_PRESETS)[number],
+      ) => {
         const lineOk = hasVisibleLine(d, shape);
         const fillOk = hasVisibleFill(d, shape);
         const lineHex = lineOk
@@ -5602,24 +5616,38 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         const fillHex = fillOk
           ? normalizeColorHex(d, resolveShapeCell(d, shape, 'FillForegnd')?.cell.value)
           : null;
-        const textHexes = getEffectiveCharColorHexes(d, shape);
+        const charRowIndices = getEffectiveCharRowIndices(d, shape);
+        const charHexByRow = new Map<number, string | null>();
+        for (const ix of charRowIndices) {
+          charHexByRow.set(
+            ix,
+            normalizeColorHex(d, resolveShapeCell(d, shape, 'Color', 'Character', ix)?.cell.value),
+          );
+        }
 
-        const targetLine = fromPreset.line.toUpperCase();
-        const targetFill = fromPreset.fill.toUpperCase();
-        const targetText = fromPreset.text.toUpperCase();
+        const targetLine = preset.line.toUpperCase();
+        const targetFill = preset.fill.toUpperCase();
+        const targetText = preset.text.toUpperCase();
 
-        if (lineHex !== null) {
-          if (lineHex !== targetLine) return false;
-          if (textHexes.length > 0 && !textHexes.some((t) => t === targetText)) return false;
-          return true;
+        const lineMatches = lineHex !== null && lineHex === targetLine;
+        const fillMatches = fillHex !== null && fillHex === targetFill;
+        const matchingCharRows = charRowIndices.filter((ix) => charHexByRow.get(ix) === targetText);
+
+        let matches = false;
+        if (preset.label === 'Default') {
+          const hasOtherColoredChannel =
+            (lineHex !== null && coloredLinesAndTexts.has(lineHex)) ||
+            (fillHex !== null && coloredFills.has(fillHex)) ||
+            charRowIndices.some((ix) => {
+              const hx = charHexByRow.get(ix);
+              return hx !== null && hx !== undefined && coloredLinesAndTexts.has(hx);
+            });
+          matches = !hasOtherColoredChannel && (lineMatches || matchingCharRows.length > 0 || fillMatches);
+        } else {
+          matches = lineMatches || fillMatches || matchingCharRows.length > 0;
         }
-        if (textHexes.length > 0) {
-          return textHexes.some((t) => t === targetText);
-        }
-        if (fillHex !== null) {
-          return fillHex === targetFill;
-        }
-        return false;
+
+        return { matches, lineMatches, fillMatches, matchingCharRows };
       };
 
       const nextShapes = structuredClone(page.shapes);
@@ -5629,54 +5657,34 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       let updatedCount = 0;
 
       const visit = (shape: VShape): void => {
-        if (shapeMatchesFrom(doc, shape)) {
+        const info = getShapeStyleMatchInfo(doc, shape, fromPreset);
+        if (info.matches) {
           let touched = false;
-          if (hasVisibleLine(doc, shape)) {
+          if (info.lineMatches) {
             shape.sheet.cells.LineColor = createCell('LineColor', toPreset.line, {
               unit: 'COLOR',
               formula: lineFormula,
             });
             touched = true;
           }
-          if (hasVisibleFill(doc, shape)) {
+          if (info.fillMatches) {
             shape.sheet.cells.FillForegnd = createCell('FillForegnd', toPreset.fill, {
               unit: 'COLOR',
               formula: fillFormula,
             });
             touched = true;
           }
-          const effSections = resolveEffectiveSections(doc, shape);
-          const effChar =
-            effSections.Character ??
-            Object.values(effSections).find((e) => e.section.name === 'Character');
-          const masterShape = findMasterShape(doc, shape);
-          const effectiveText = shape.text && shape.text.length > 0 ? shape.text : masterShape?.text;
-          const hasText = !!effectiveText?.some((r) => r.text.length > 0 || r.fld !== undefined);
-          const localCharKey = Object.prototype.hasOwnProperty.call(shape.sheet.sections, 'Character')
-            ? 'Character'
-            : (Object.entries(shape.sheet.sections).find(([, s]) => s.name === 'Character')?.[0] ??
-              'Character');
-          const existingCharSec = shape.sheet.sections[localCharKey];
-          const rowIndices = new Set<number>();
-          if (effChar) {
-            effChar.section.rows.forEach((r, idx) => {
-              if (!r.del) rowIndices.add(r.index ?? idx);
-            });
-          }
-          if (existingCharSec) {
-            existingCharSec.rows.forEach((r, idx) => {
-              if (!r.del) rowIndices.add(r.index ?? idx);
-            });
-          }
-          if (hasText) rowIndices.add(0);
-
-          if (rowIndices.size > 0) {
-            let charSec = existingCharSec;
+          if (info.matchingCharRows.length > 0) {
+            const localCharKey = Object.prototype.hasOwnProperty.call(shape.sheet.sections, 'Character')
+              ? 'Character'
+              : (Object.entries(shape.sheet.sections).find(([, s]) => s.name === 'Character')?.[0] ??
+                'Character');
+            let charSec = shape.sheet.sections[localCharKey];
             if (!charSec) {
               charSec = { name: 'Character', cells: {}, rows: [] };
               shape.sheet.sections[localCharKey] = charSec;
             }
-            for (const rowIdx of Array.from(rowIndices).sort((a, b) => a - b)) {
+            for (const rowIdx of info.matchingCharRows) {
               const nextCell = createCell('Color', toPreset.text, {
                 unit: 'COLOR',
                 formula: textFormula,
@@ -5797,6 +5805,12 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         return getGeometrySections(d, shape).some((sec) => !cellIsTruthy(sec.cells.NoFill));
       };
 
+      const coloredNonDefaultPresets = SHAPE_STYLE_PRESETS.filter((p) => p.label !== 'Default');
+      const coloredLinesAndTexts = new Set(
+        coloredNonDefaultPresets.flatMap((p) => [p.line.toUpperCase(), p.text.toUpperCase()]),
+      );
+      const coloredFills = new Set(coloredNonDefaultPresets.map((p) => p.fill.toUpperCase()));
+
       const shapeMatches = (d: VDocument, shape: VShape): boolean => {
         const lineHex = hasVisibleLine(d, shape)
           ? normalizeColorHex(d, resolveShapeCell(d, shape, 'LineColor')?.cell.value)
@@ -5827,15 +5841,18 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         const targetLine = preset.line.toUpperCase();
         const targetFill = preset.fill.toUpperCase();
         const targetText = preset.text.toUpperCase();
+        const lineMatches = lineHex !== null && lineHex === targetLine;
+        const fillMatches = fillHex !== null && fillHex === targetFill;
+        const textMatches = textHexes.some((t) => t === targetText);
 
-        if (lineHex !== null) {
-          if (lineHex !== targetLine) return false;
-          if (textHexes.length > 0 && !textHexes.some((t) => t === targetText)) return false;
-          return true;
+        if (preset.label === 'Default') {
+          const hasOtherColoredChannel =
+            (lineHex !== null && coloredLinesAndTexts.has(lineHex)) ||
+            (fillHex !== null && coloredFills.has(fillHex)) ||
+            textHexes.some((hx) => coloredLinesAndTexts.has(hx));
+          return !hasOtherColoredChannel && (lineMatches || fillMatches || textMatches);
         }
-        if (textHexes.length > 0) return textHexes.some((t) => t === targetText);
-        if (fillHex !== null) return fillHex === targetFill;
-        return false;
+        return lineMatches || fillMatches || textMatches;
       };
 
       const removedIds = new Set<number>();
@@ -5847,14 +5864,6 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const filterShapes = (shapes: VShape[]): VShape[] => {
         const out: VShape[] = [];
         for (const s of shapes) {
-          if (readBoolCell(doc, s, 'LockDelete')) {
-            if (s.shapes.length > 0) {
-              out.push({ ...s, shapes: filterShapes(s.shapes) });
-            } else {
-              out.push(s);
-            }
-            continue;
-          }
           if (shapeMatches(doc, s)) {
             collectIds(s);
             continue;

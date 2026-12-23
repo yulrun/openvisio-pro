@@ -637,4 +637,39 @@ describe('Tooling Recolor & Remove by Color (with Undo/Redo)', () => {
     d = useEditorStore.getState().doc;
     expect(d.pages[0].shapes.map((s) => s.id)).toEqual([701]);
   });
+
+  it('recolors and removes all #00B050 Installing shapes on TWR PRI.vsdx including LockDelete=1 and text-only shapes', async () => {
+    if (!fs.existsSync(TWR_PRI_FILE)) return;
+    const bytes = new Uint8Array(fs.readFileSync(TWR_PRI_FILE));
+    await useEditorStore.getState().openFileBytes(bytes, path.basename(TWR_PRI_FILE));
+    useEditorStore.getState().sanitizeStencilColouring();
+
+    const countGreenShapes = (doc: VDocument): number => {
+      let count = 0;
+      const walk = (s: VShape): void => {
+        const lp = Number(resolveShapeCell(doc, s, 'LinePattern')?.cell.value ?? 1);
+        const lw = Number(resolveShapeCell(doc, s, 'LineWeight')?.cell.value ?? 0.01);
+        const fp = Number(resolveShapeCell(doc, s, 'FillPattern')?.cell.value ?? 1);
+        const lc = lp !== 0 && lw > 0 ? resolveShapeCell(doc, s, 'LineColor')?.cell.value?.toUpperCase() : undefined;
+        const ff = fp !== 0 ? resolveShapeCell(doc, s, 'FillForegnd')?.cell.value?.toUpperCase() : undefined;
+        const c0 = resolveShapeCell(doc, s, 'Color', 'Character', 0)?.cell.value?.toUpperCase();
+        if (lc === '#00B050' || ff === '#00B050' || c0 === '#00B050') count += 1;
+        s.shapes.forEach(walk);
+      };
+      doc.pages[0].shapes.forEach(walk);
+      return count;
+    };
+
+    expect(countGreenShapes(useEditorStore.getState().doc)).toBeGreaterThan(0);
+
+    // Recolor Installing -> Default must catch Shape 1127 & LockDelete=1 subshapes
+    useEditorStore.getState().recolorShapesByStyle('Installing', 'Default');
+    expect(countGreenShapes(useEditorStore.getState().doc)).toBe(0);
+
+    // Undo restores Installing green, then Remove by Color (Installing) removes all of them
+    useEditorStore.getState().undo();
+    expect(countGreenShapes(useEditorStore.getState().doc)).toBeGreaterThan(0);
+    useEditorStore.getState().removeShapesByStyle('Installing');
+    expect(countGreenShapes(useEditorStore.getState().doc)).toBe(0);
+  });
 });
