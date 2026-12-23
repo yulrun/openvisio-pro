@@ -19,6 +19,7 @@ const INSPECTOR_TABS: readonly InspectorTabMeta[] = [
 ];
 
 export function InspectorDock() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const activeTab = useEditorStore((s) => s.activeInspectorTab);
   const setActiveTab = useEditorStore((s) => s.setActiveInspectorTab);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
@@ -32,7 +33,12 @@ export function InspectorDock() {
   }, [activeTab, hasSelection, setActiveTab]);
 
   return (
-    <aside className="no-print flex w-[312px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8]">
+    <aside
+      aria-disabled={!hasOpenDocument}
+      className={`no-print flex w-[312px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] ${
+        !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
+      }`}
+    >
       <div
         role="tablist"
         aria-label="Inspector Panes"

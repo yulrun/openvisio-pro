@@ -1417,6 +1417,7 @@ export interface PageDocumentSetupPatch {
 
 export interface EditorState {
   // Core Document & Selection
+  hasOpenDocument: boolean;
   openDocuments: OpenDocumentSession[];
   activeDocumentId: string;
   doc: VDocument;
@@ -1719,25 +1720,13 @@ export const useEditorStore = create<EditorState>()((set, get) => {
   const initialPageId = initialDoc.pages[0]?.id ?? 0;
 
   return {
-    // Initial State
-    openDocuments: [
-      {
-        id: INITIAL_DOC_ID,
-        doc: initialDoc,
-        activePageId: initialPageId,
-        selectedShapeIds: initialStarter.selectedIds,
-        zoom: 0.7,
-        panX: 0,
-        panY: 0,
-        guidesByPage: {},
-        hasUnsavedChanges: false,
-        legacyUpgradePrompt: false,
-      },
-    ],
-    activeDocumentId: INITIAL_DOC_ID,
+    // Initial State — start with no pre-loaded document until user clicks New or Open
+    hasOpenDocument: false,
+    openDocuments: [],
+    activeDocumentId: '',
     doc: initialDoc,
     activePageId: initialPageId,
-    selectedShapeIds: initialStarter.selectedIds,
+    selectedShapeIds: [],
     selectedConnectionPoint: null,
     editingTextShapeId: null,
     activeTextSelection: null,
@@ -6871,22 +6860,24 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     // -----------------------------------------------------------------------
     newDocument: (template = 'flowchart') => {
       const prevState = get();
-      const updatedPrev = prevState.openDocuments.map((s) =>
-        s.id === prevState.activeDocumentId
-          ? {
-              ...s,
-              doc: prevState.doc,
-              activePageId: prevState.activePageId,
-              selectedShapeIds: prevState.selectedShapeIds,
-              zoom: prevState.zoom,
-              panX: prevState.panX,
-              panY: prevState.panY,
-              guidesByPage: prevState.guidesByPage,
-              hasUnsavedChanges: prevState.hasUnsavedChanges,
-              legacyUpgradePrompt: prevState.legacyUpgradePrompt,
-            }
-          : s,
-      );
+      const updatedPrev = prevState.hasOpenDocument
+        ? prevState.openDocuments.map((s) =>
+            s.id === prevState.activeDocumentId
+              ? {
+                  ...s,
+                  doc: prevState.doc,
+                  activePageId: prevState.activePageId,
+                  selectedShapeIds: prevState.selectedShapeIds,
+                  zoom: prevState.zoom,
+                  panX: prevState.panX,
+                  panY: prevState.panY,
+                  guidesByPage: prevState.guidesByPage,
+                  hasUnsavedChanges: prevState.hasUnsavedChanges,
+                  legacyUpgradePrompt: prevState.legacyUpgradePrompt,
+                }
+              : s,
+          )
+        : [];
 
       const newId = `doc-${nextDocSessionSeq++}`;
       const nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
@@ -6910,6 +6901,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       };
 
       set({
+        hasOpenDocument: true,
         openDocuments: [...updatedPrev, nextSession],
         activeDocumentId: newId,
         doc,
@@ -6999,27 +6991,15 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         const nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
         commandStacks.set(newId, nextStack);
         commandStack = nextStack;
-        const { doc, selectedIds } = createTemplateDocument('blank');
+        const { doc } = createTemplateDocument('blank');
         const nextPageId = doc.pages[0]?.id ?? 0;
         set({
-          openDocuments: [
-            {
-              id: newId,
-              doc,
-              activePageId: nextPageId,
-              selectedShapeIds: selectedIds,
-              zoom: 0.7,
-              panX: 0,
-              panY: 0,
-              guidesByPage: {},
-              hasUnsavedChanges: false,
-              legacyUpgradePrompt: false,
-            },
-          ],
-          activeDocumentId: newId,
+          hasOpenDocument: false,
+          openDocuments: [],
+          activeDocumentId: '',
           doc,
           activePageId: nextPageId,
-          selectedShapeIds: selectedIds,
+          selectedShapeIds: [],
           selectedConnectionPoint: null,
           editingTextShapeId: null,
           activeTextSelection: null,
@@ -7182,22 +7162,24 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         };
 
         set((state) => {
-          const updatedPrev = state.openDocuments.map((s) =>
-            s.id === state.activeDocumentId
-              ? {
-                  ...s,
-                  doc: state.doc,
-                  activePageId: state.activePageId,
-                  selectedShapeIds: state.selectedShapeIds,
-                  zoom: state.zoom,
-                  panX: state.panX,
-                  panY: state.panY,
-                  guidesByPage: state.guidesByPage,
-                  hasUnsavedChanges: state.hasUnsavedChanges,
-                  legacyUpgradePrompt: state.legacyUpgradePrompt,
-                }
-              : s,
-          );
+          const updatedPrev = state.hasOpenDocument
+            ? state.openDocuments.map((s) =>
+                s.id === state.activeDocumentId
+                  ? {
+                      ...s,
+                      doc: state.doc,
+                      activePageId: state.activePageId,
+                      selectedShapeIds: state.selectedShapeIds,
+                      zoom: state.zoom,
+                      panX: state.panX,
+                      panY: state.panY,
+                      guidesByPage: state.guidesByPage,
+                      hasUnsavedChanges: state.hasUnsavedChanges,
+                      legacyUpgradePrompt: state.legacyUpgradePrompt,
+                    }
+                  : s,
+              )
+            : [];
           const nextPageId = loadedDoc.pages[0].id;
           const nextSession: OpenDocumentSession = {
             id: newDocId,
@@ -7212,6 +7194,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
             legacyUpgradePrompt: isLegacy,
           };
           return {
+            hasOpenDocument: true,
             openDocuments: [...updatedPrev, nextSession],
             activeDocumentId: newDocId,
             doc: loadedDoc,

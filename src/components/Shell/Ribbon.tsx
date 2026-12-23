@@ -378,6 +378,7 @@ function shapeHasVisibleLine(doc: VDocument, shape: VShape): boolean {
 }
 
 export function Ribbon() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const activeTab = useEditorStore((s) => s.activeRibbonTab);
   const setActiveTab = useEditorStore((s) => s.setActiveRibbonTab);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
@@ -1483,15 +1484,17 @@ export function Ribbon() {
       <div className="flex h-7 items-end bg-[#2B579A] px-1 pt-0.5 text-[12px]">
         {TABS.map((tab) => {
           const isFile = tab.id === 'file';
-          const isActive = activeTab === tab.id && (showRibbon || isFile);
+          const isDisabled = !isFile && !hasOpenDocument;
+          const isActive = activeTab === tab.id && (showRibbon || isFile) && !isDisabled;
           return (
             <button
               key={tab.id}
               type="button"
+              disabled={isDisabled}
               onClick={() => {
                 if (isFile) {
                   setShowBackstage(true);
-                } else {
+                } else if (!isDisabled) {
                   setActiveTab(tab.id);
                   if (!showRibbon) {
                     toggleViewOption('showRibbon');
@@ -1499,7 +1502,7 @@ export function Ribbon() {
                 }
               }}
               onDoubleClick={() => {
-                if (!isFile) {
+                if (!isFile && !isDisabled) {
                   setPopover(null);
                   toggleViewOption('showRibbon');
                 }
@@ -1507,9 +1510,11 @@ export function Ribbon() {
               className={`px-3.5 py-1 leading-none transition-colors ${
                 isFile
                   ? 'mr-1 rounded-t bg-[#1E447E] font-medium text-white hover:bg-[#163667]'
-                  : isActive
-                    ? 'rounded-t bg-[#F3F2F1] font-semibold text-[#2B579A]'
-                    : 'text-white/90 hover:bg-white/15'
+                  : isDisabled
+                    ? 'cursor-not-allowed text-white/40'
+                    : isActive
+                      ? 'rounded-t bg-[#F3F2F1] font-semibold text-[#2B579A]'
+                      : 'text-white/90 hover:bg-white/15'
               }`}
             >
               {tab.label}
@@ -1533,7 +1538,12 @@ export function Ribbon() {
 
       {/* Ribbon Body (90px) */}
       {showRibbon && (
-      <div className="flex h-[90px] items-stretch gap-1 overflow-x-auto px-1.5 py-1">
+      <div
+        aria-disabled={!hasOpenDocument}
+        className={`flex h-[90px] items-stretch gap-1 overflow-x-auto px-1.5 py-1 ${
+          !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
+        }`}
+      >
         {activeTab === 'home' && (
           <>
             {/* Clipboard */}

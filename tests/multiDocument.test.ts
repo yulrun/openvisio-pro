@@ -6,6 +6,8 @@ describe('Multi-document sessions (switch & close)', () => {
   it('opens multiple sheets, switches between them preserving independent undo stacks, and closes specific sheets', () => {
     const store = useEditorStore.getState();
     const initialCount = store.openDocuments.length;
+    expect(store.hasOpenDocument).toBe(false);
+    expect(initialCount).toBe(0);
 
     // Create Sheet A and add a shape
     store.newDocument('blank');
@@ -37,9 +39,10 @@ describe('Multi-document sessions (switch & close)', () => {
     expect(useEditorStore.getState().openDocuments.some((s) => s.id === idB)).toBe(false);
     expect(useEditorStore.getState().activeDocumentId).toBe(idA);
 
-    // Close Sheet A (active) — switches cleanly to another open sheet
+    // Close Sheet A (active) — returns cleanly to no open document
     useEditorStore.getState().closeDocument(idA);
     expect(useEditorStore.getState().openDocuments.some((s) => s.id === idA)).toBe(false);
     expect(useEditorStore.getState().openDocuments.length).toBe(initialCount);
+    expect(useEditorStore.getState().hasOpenDocument).toBe(false);
   });
 });

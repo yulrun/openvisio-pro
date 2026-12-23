@@ -200,3 +200,10 @@
 - `src/components/Shell/BackstageMenu.tsx`: Added the **Recent Files** list to **File -> Open** (plus `getAsFileSystemHandle` support on drag-and-drop). Clicking a recent entry reopens it directly from its saved folder; if the file was moved/deleted or access is denied, a warning banner + status message is shown and the broken entry is automatically cleared from the list.
 - `tests/recentFiles.test.ts`: Added 4 unit tests covering sorting, handle permission/reopening, missing/denied error handling, and IndexedDB CRUD/dedup.
 - Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 399/399 passed), `npm run build` (1.76s).
+
+## Pass 23 — Start Screen (No Pre-Loaded Drawing1.vsdx) & Disabled Menus
+- `src/store/useEditorStore.ts`: Added `hasOpenDocument: boolean` initialized to `false` with `openDocuments: []` and `activeDocumentId: ''`. Creating (`newDocument`), opening (`openFileBytes`), or closing the last document cleanly toggles `hasOpenDocument` instead of pre-loading `Drawing1.vsdx`.
+- `src/components/Shell/StartScreen.tsx` & `src/components/Shell/CanvasWorkspace.tsx`: Added the centered welcome screen rendered when `!hasOpenDocument`, featuring side-by-side **New Sheet** and **Open Sheet** buttons (plus drag-and-drop) and the **Recent Files** list below with saved-folder reopening and automatic warn+clear on failure.
+- `src/components/Shell/TitleBar.tsx`, `Ribbon.tsx`, `StencilPane.tsx`, `InspectorDock.tsx`, `PageTabs.tsx`, `StatusBar.tsx`, `src/App.tsx`: Greyed out and disabled document menus, ribbon tabs (except **File**), sidebars, page tabs, status bar controls, and canvas shortcuts when `!hasOpenDocument`.
+- `tests/multiDocument.test.ts`: Verified initial `hasOpenDocument === false`, `openDocuments.length === 0`, and returning to `hasOpenDocument === false` when the last sheet is closed.
+- Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 399/399 passed), `npm run build` (1.76s).

@@ -46,7 +46,7 @@ export function App() {
     const timer = window.setInterval(() => {
       if (inFlight) return;
       const state = useEditorStore.getState();
-      if (!state.hasUnsavedChanges) return;
+      if (!state.hasOpenDocument || !state.hasUnsavedChanges) return;
       inFlight = true;
       void (async () => {
         try {
@@ -172,6 +172,8 @@ export function App() {
         );
         return;
       }
+
+      if (!store.hasOpenDocument) return;
 
       if (mod && !e.shiftKey && key === 'p') {
         e.preventDefault();

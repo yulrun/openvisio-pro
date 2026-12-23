@@ -26,6 +26,7 @@ interface CommandItem {
 }
 
 export function TitleBar() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const doc = useEditorStore((s) => s.doc);
   const fileName = doc.metadata.fileName;
   const legacyUpgradePrompt = useEditorStore((s) => s.legacyUpgradePrompt);
@@ -306,8 +307,9 @@ export function TitleBar() {
         <button
           type="button"
           title="Save as .vsdx (Ctrl+S)"
+          disabled={!hasOpenDocument}
           onClick={() => void handleQuickSave()}
-          className="rounded p-1 hover:bg-white/15"
+          className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Save className="h-3.5 w-3.5" />
         </button>
@@ -342,7 +344,7 @@ export function TitleBar() {
         <button
           type="button"
           title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
-          disabled={!canUndo}
+          disabled={!hasOpenDocument || !canUndo}
           onClick={undo}
           className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -351,7 +353,7 @@ export function TitleBar() {
         <button
           type="button"
           title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
-          disabled={!canRedo}
+          disabled={!hasOpenDocument || !canRedo}
           onClick={redo}
           className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -361,16 +363,22 @@ export function TitleBar() {
         <button
           type="button"
           title="Pointer Tool (Ctrl+1)"
+          disabled={!hasOpenDocument}
           onClick={() => setActiveTool('pointer')}
-          className={`rounded p-1 ${activeTool === 'pointer' ? 'bg-white/25' : 'hover:bg-white/15'}`}
+          className={`rounded p-1 disabled:cursor-not-allowed disabled:opacity-40 ${
+            activeTool === 'pointer' && hasOpenDocument ? 'bg-white/25' : 'hover:bg-white/15'
+          }`}
         >
           <MousePointer2 className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           title="Connector Tool (Ctrl+3)"
+          disabled={!hasOpenDocument}
           onClick={() => setActiveTool('connector')}
-          className={`rounded p-1 ${activeTool === 'connector' ? 'bg-white/25' : 'hover:bg-white/15'}`}
+          className={`rounded p-1 disabled:cursor-not-allowed disabled:opacity-40 ${
+            activeTool === 'connector' && hasOpenDocument ? 'bg-white/25' : 'hover:bg-white/15'
+          }`}
         >
           <GitCommitHorizontal className="h-3.5 w-3.5" />
         </button>
@@ -378,8 +386,10 @@ export function TitleBar() {
 
       {/* Center: Document Title + Legacy badge */}
       <div className="flex min-w-0 items-center gap-2 text-[12px] font-normal tracking-wide text-white/95">
-        <span className="truncate">{fileName} — OpenVisio Pro</span>
-        {legacyUpgradePrompt && (
+        <span className="truncate">
+          {hasOpenDocument ? `${fileName} — OpenVisio Pro` : 'OpenVisio Pro'}
+        </span>
+        {hasOpenDocument && legacyUpgradePrompt && (
           <button
             type="button"
             onClick={() => openBackstageSection('save')}
@@ -393,12 +403,13 @@ export function TitleBar() {
       </div>
 
       {/* Right: Office-style Quick Search */}
-      <div className="relative flex items-center">
+      <div className={`relative flex items-center ${!hasOpenDocument ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">
           <Search className="h-3 w-3 shrink-0" />
           <input
             ref={searchInputRef}
             type="text"
+            disabled={!hasOpenDocument}
             value={query}
             onFocus={() => setDropdownOpen(true)}
             onBlur={() => setTimeout(() => setDropdownOpen(false), 150)}

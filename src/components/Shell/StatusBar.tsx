@@ -20,6 +20,7 @@ function readCellNumber(raw: number | undefined, value: string | undefined, fall
 }
 
 export function StatusBar() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const pages = useEditorStore((s) => s.doc.pages);
   const activePageId = useEditorStore((s) => s.activePageId);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
@@ -72,11 +73,17 @@ export function StatusBar() {
       {/* Left: Page & Shape Readout */}
       <div className="flex min-w-0 items-center gap-3">
         <span className="shrink-0 font-medium text-[#323130]">
-          Page {pageIdx + 1} of {pages.length}
-          {page?.isBackground ? ' (Bg)' : ''}
+          {hasOpenDocument ? (
+            <>
+              Page {pageIdx + 1} of {pages.length}
+              {page?.isBackground ? ' (Bg)' : ''}
+            </>
+          ) : (
+            <span className="text-[#A19F9D]">No document open</span>
+          )}
         </span>
 
-        {shape && (
+        {hasOpenDocument && shape && (
           <span className="shrink-0 border-l border-[#D2D0CE] pl-3 tabular-nums">
             W: {widthIn.toFixed(2)} in | H: {heightIn.toFixed(2)} in | Angle:{' '}
             {angleDeg.toFixed(1)}°
@@ -169,23 +176,29 @@ export function StatusBar() {
 
         <button
           type="button"
+          disabled={!hasOpenDocument}
           onClick={() => toggleViewOption('showShapeSheet')}
           title="Toggle ShapeSheet (Shift+F2)"
-          className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
-            showShapeSheet ? 'bg-[#E1ECFA] font-medium text-[#2B579A]' : 'hover:bg-[#E1DFDD]'
+          className={`flex items-center gap-1 rounded px-1.5 py-0.5 disabled:cursor-not-allowed disabled:opacity-45 ${
+            showShapeSheet && hasOpenDocument ? 'bg-[#E1ECFA] font-medium text-[#2B579A]' : 'hover:bg-[#E1DFDD]'
           }`}
         >
           <Table2 className="h-3 w-3" />
           ShapeSheet
         </button>
 
-        <div className="flex items-center gap-1.5 border-l border-[#D2D0CE] pl-2.5">
+        <div
+          className={`flex items-center gap-1.5 border-l border-[#D2D0CE] pl-2.5 ${
+            !hasOpenDocument ? 'pointer-events-none opacity-45' : ''
+          }`}
+        >
           <input
             type="range"
             min={0.1}
             max={4}
             step={0.05}
             value={zoom}
+            disabled={!hasOpenDocument}
             aria-label="Zoom level"
             onChange={(e) => setZoom(Number(e.target.value))}
             className="h-1 w-24 accent-[#2B579A]"
@@ -193,9 +206,10 @@ export function StatusBar() {
           <span className="w-9 text-right tabular-nums">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
+            disabled={!hasOpenDocument}
             onClick={() => fitPageToViewport()}
             title="Fit Page (Ctrl+Shift+W)"
-            className="rounded p-0.5 hover:bg-[#E1DFDD] hover:text-[#2B579A]"
+            className="rounded p-0.5 hover:bg-[#E1DFDD] hover:text-[#2B579A] disabled:cursor-not-allowed"
           >
             <Maximize2 className="h-3 w-3" />
           </button>

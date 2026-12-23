@@ -72,6 +72,7 @@ export function StencilPane() {
   const editingMaster = useEditorStore((s) => s.editingMaster);
 
   const openStencilFile = useEditorStore((s) => s.openStencilFile);
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const createCustomStencil = useEditorStore((s) => s.createCustomStencil);
   const addSelectedShapeToStencil = useEditorStore((s) => s.addSelectedShapeToStencil);
   const closeStencil = useEditorStore((s) => s.closeStencil);
@@ -665,7 +666,12 @@ export function StencilPane() {
   }
 
   return (
-    <aside className="no-print flex w-[240px] shrink-0 flex-col border-r border-[#D2D0CE] bg-[#FAF9F8]">
+    <aside
+      aria-disabled={!hasOpenDocument}
+      className={`no-print flex w-[240px] shrink-0 flex-col border-r border-[#D2D0CE] bg-[#FAF9F8] ${
+        !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
+      }`}
+    >
       {/* Hidden Stencil File Picker */}
       <input
         ref={fileInputRef}

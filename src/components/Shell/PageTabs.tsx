@@ -10,6 +10,7 @@ interface ContextMenuState {
 }
 
 export function PageTabs() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const pages = useEditorStore((s) => s.doc.pages);
   const activePageId = useEditorStore((s) => s.activePageId);
   const setActivePage = useEditorStore((s) => s.setActivePage);
@@ -133,6 +134,17 @@ export function PageTabs() {
     menuPage !== undefined &&
     pages.length > 1 &&
     (menuPage.isBackground || foregroundPages.length > 1);
+
+  if (!hasOpenDocument) {
+    return (
+      <div
+        aria-disabled="true"
+        className="no-print flex h-[26px] shrink-0 items-center border-t border-[#D2D0CE] bg-[#F3F2F1] px-3 text-[11px] text-[#A19F9D] select-none"
+      >
+        No sheet open
+      </div>
+    );
+  }
 
   return (
     <div className="no-print relative flex h-[26px] shrink-0 items-center border-t border-[#D2D0CE] bg-[#F3F2F1] px-2 select-none">
