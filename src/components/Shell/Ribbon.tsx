@@ -2745,7 +2745,9 @@ export function Ribbon() {
           ref={popoverRef}
           anchorRect={popover.rect}
           width={
-            popover.id === 'line'
+            popover.id === 'sheets'
+              ? 280
+              : popover.id === 'line'
               ? 248
               : popover.id === 'hyperlink'
                 ? 260
@@ -2766,11 +2768,11 @@ export function Ribbon() {
           }
         >
           {popover.id === 'sheets' && (
-            <div className="w-64 py-1">
+            <div className="w-full py-1">
               <div className="flex items-center justify-between px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 <span>Open Sheets ({openDocuments.length})</span>
               </div>
-              <div className="max-h-60 overflow-y-auto">
+              <div className="max-h-60 overflow-y-auto overflow-x-hidden">
                 {openDocuments.map((session) => {
                   const isActive = session.id === activeDocumentId;
                   const sessionDoc = isActive ? doc : session.doc;
@@ -2779,7 +2781,7 @@ export function Ribbon() {
                   return (
                     <div
                       key={session.id}
-                      className={`flex items-center gap-1 px-2 py-1 text-[11px] transition-colors ${
+                      className={`flex w-full min-w-0 items-center gap-1.5 px-2 py-1 text-[11px] transition-colors ${
                         isActive
                           ? 'bg-[#E1ECFA] font-semibold text-[#2B579A]'
                           : 'text-[#201F1E] hover:bg-[#F3F2F1]'
@@ -2794,11 +2796,11 @@ export function Ribbon() {
                         className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                         title={`Switch to ${sessionDoc.metadata.fileName}`}
                       >
-                        <span className="truncate">
+                        <span className="min-w-0 flex-1 truncate">
                           {sessionDoc.metadata.fileName}
                           {isDirty ? ' *' : ''}
                         </span>
-                        <span className="ml-auto shrink-0 text-[9.5px] font-normal text-[#605E5C]">
+                        <span className="shrink-0 text-[9.5px] font-normal text-[#605E5C]">
                           {pageCount}p
                         </span>
                       </button>
