@@ -173,6 +173,7 @@ export interface VStencil {
   title: string;
   fileName: string;
   readOnly: boolean;
+  isDirty?: boolean;
   masters: VMaster[];
 }
 

@@ -74,6 +74,7 @@ export function StencilPane() {
   const openStencilFile = useEditorStore((s) => s.openStencilFile);
   const createCustomStencil = useEditorStore((s) => s.createCustomStencil);
   const addSelectedShapeToStencil = useEditorStore((s) => s.addSelectedShapeToStencil);
+  const closeStencil = useEditorStore((s) => s.closeStencil);
   const addStencilSectionHeader = useEditorStore((s) => s.addStencilSectionHeader);
   const renameStencilMaster = useEditorStore((s) => s.renameStencilMaster);
   const deleteStencilMaster = useEditorStore((s) => s.deleteStencilMaster);
@@ -677,11 +678,14 @@ export function StencilPane() {
       />
 
       {/* Pane Header */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] pl-2.5 pr-1">
+      <div
+        ref={menuRef}
+        className="relative flex h-8 shrink-0 items-center justify-between gap-1 border-b border-[#D2D0CE] bg-[#F3F2F1] pl-2.5 pr-1"
+      >
         <span className="text-[12px] font-semibold text-[#323130]">Shapes</span>
 
         <div className="flex items-center gap-0.5">
-        <div ref={menuRef} className="relative">
+        <div>
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
@@ -697,7 +701,7 @@ export function StencilPane() {
           {menuOpen && (
             <div
               role="menu"
-              className="absolute right-0 top-full z-40 mt-0.5 w-56 rounded-[2px] border border-[#C8C6C4] bg-white py-1 shadow-md"
+              className="absolute left-1.5 top-full z-40 mt-0.5 w-[212px] max-w-[calc(100%-12px)] rounded-[2px] border border-[#C8C6C4] bg-white py-1 shadow-md"
             >
               <button
                 type="button"
@@ -899,6 +903,28 @@ export function StencilPane() {
           const isAddingHeaderHere = addingHeaderFor?.stencilId === stencil.id;
           const isStencilDropTarget =
             dropTarget?.stencilId === stencil.id && dropTarget.kind === 'stencil-end';
+          const isBuiltin = stencil.id.startsWith('builtin-');
+          const isModified = !isBuiltin && Boolean(stencil.isDirty);
+
+          const headerStyleClass = isStencilDropTarget
+            ? 'bg-[#E1ECFA]'
+            : isModified
+              ? 'border-l-[3px] border-l-[#D97706] bg-[#FFF4CE] hover:bg-[#FFEBB5]'
+              : !isBuiltin
+                ? 'border-l-[3px] border-l-[#2B579A] bg-[#E8F1FC] hover:bg-[#D9E8FA]'
+                : 'bg-[#F3F2F1] hover:bg-[#EDEBE9]';
+
+          const titleTextClass = isModified
+            ? 'text-[#7A4B00]'
+            : !isBuiltin
+              ? 'text-[#1E447E]'
+              : 'text-[#323130]';
+
+          const badgeClass = isModified
+            ? 'bg-[#FDE68A] text-[#7A4B00]'
+            : !isBuiltin
+              ? 'bg-[#D6E4F7] text-[#1E447E]'
+              : 'bg-[#E1DFDD] text-[#605E5C]';
 
           return (
             <div
@@ -933,26 +959,39 @@ export function StencilPane() {
                   setOpenIds((prev) => ({ ...prev, [stencil.id]: true }));
                   handleDragEnd();
                 }}
-                className={`flex h-7 items-center pr-1 ${
-                  isStencilDropTarget
-                    ? 'bg-[#E1ECFA]'
-                    : 'bg-[#F3F2F1] hover:bg-[#EDEBE9]'
-                }`}
+                className={`flex h-7 items-center pr-1 ${headerStyleClass}`}
               >
                 <button
                   type="button"
                   onClick={() => toggleStencil(stencil.id)}
-                  className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2 pr-1 text-left text-[11px] font-semibold text-[#323130]"
+                  className={`flex h-full min-w-0 flex-1 items-center gap-1 pl-2 pr-1 text-left text-[11px] font-semibold ${titleTextClass}`}
                 >
                   {isOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#605E5C]" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-75" />
                   )}
-                  <span className="truncate" title={stencil.title}>
+                  <span
+                    className="truncate"
+                    title={
+                      isModified
+                        ? `${stencil.title} — Modified (not yet exported)`
+                        : !isBuiltin
+                          ? `${stencil.title} — Opened stencil`
+                          : `${stencil.title} — Built-in stencil`
+                    }
+                  >
                     {stencil.title}
                   </span>
-                  <span className="ml-auto shrink-0 rounded-full bg-[#E1DFDD] px-1.5 py-0 text-[9px] font-semibold text-[#605E5C]">
+                  {isModified && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D97706]"
+                      title="Modified since opened/exported"
+                    />
+                  )}
+                  <span
+                    className={`ml-auto shrink-0 rounded-full px-1.5 py-0 text-[9px] font-semibold ${badgeClass}`}
+                  >
                     {shapeCount}
                   </span>
                 </button>
@@ -962,7 +1001,7 @@ export function StencilPane() {
                   onClick={() => handleOpenAddSectionHeader(stencil.id)}
                   title={`Insert section header in "${stencil.title}"`}
                   aria-label={`Insert section header in ${stencil.title}`}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-[#E1ECFA] hover:text-[#2B579A]"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-white/70 hover:text-[#2B579A]"
                 >
                   <SeparatorHorizontal className="h-3 w-3" />
                 </button>
@@ -972,12 +1011,34 @@ export function StencilPane() {
                   onClick={() => {
                     void handleExportStencil(stencil);
                   }}
-                  title={`Save / Export "${stencil.title}" as .vssx`}
+                  title={
+                    isModified
+                      ? `Save / Export modified "${stencil.title}" as .vssx`
+                      : `Save / Export "${stencil.title}" as .vssx`
+                  }
                   aria-label={`Export ${stencil.title} as .vssx`}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-[#E1ECFA] hover:text-[#2B579A]"
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] hover:bg-white/70 ${
+                    isModified ? 'text-[#B45309] hover:text-[#7A4B00]' : 'text-[#605E5C] hover:text-[#2B579A]'
+                  }`}
                 >
                   <Download className="h-3 w-3" />
                 </button>
+
+                {!isBuiltin && (
+                  <button
+                    type="button"
+                    onClick={() => closeStencil(stencil.id)}
+                    title={
+                      isModified
+                        ? `Close "${stencil.title}" (has unexported changes)`
+                        : `Close "${stencil.title}"`
+                    }
+                    aria-label={`Close ${stencil.title}`}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#605E5C] hover:bg-[#FDE7E9] hover:text-[#A4262C]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
               </div>
 
               {isOpen && (

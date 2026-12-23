@@ -1620,6 +1620,7 @@ export interface EditorState {
 
   // Stencils & Master Editing
   openStencilFile: (bytes: Uint8Array, fileName: string) => Promise<void>;
+  closeStencil: (stencilId: string) => void;
   createCustomStencil: (title: string) => VStencil;
   addSelectedShapeToStencil: (stencilId: string, name?: string) => void;
   addStencilSectionHeader: (stencilId: string, label: string, insertIndex?: number) => VMaster | null;
@@ -5925,13 +5926,23 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         const errorStrings = cellErrors.map((e) => `Formula error in ${e.cellKey}: ${e.error}`);
         const newDiagnostics = [...warnings, ...errorStrings];
 
-        set((state) => ({
-          stencils: [...state.stencils, stencil],
-          diagnostics: newDiagnostics.length > 0 ? [...state.diagnostics, ...newDiagnostics] : state.diagnostics,
-          fileLoadLog: [...state.fileLoadLog, fileEntry],
-          activityLog: appendActivityLog(state.activityLog, logEntries),
-          statusMessage: `Loaded stencil "${stencil.title}" (${stencil.masters.length} masters).`,
-        }));
+        set((state) => {
+          const existingIds = new Set(state.stencils.map((s) => s.id));
+          let uniqueId = stencil.id;
+          let suffix = 2;
+          while (existingIds.has(uniqueId)) {
+            uniqueId = `${stencil.id}-${suffix}`;
+            suffix += 1;
+          }
+          const loadedStencil: VStencil = { ...stencil, id: uniqueId, isDirty: false };
+          return {
+            stencils: [...state.stencils, loadedStencil],
+            diagnostics: newDiagnostics.length > 0 ? [...state.diagnostics, ...newDiagnostics] : state.diagnostics,
+            fileLoadLog: [...state.fileLoadLog, fileEntry],
+            activityLog: appendActivityLog(state.activityLog, logEntries),
+            statusMessage: `Loaded stencil "${stencil.title}" (${stencil.masters.length} masters).`,
+          };
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const fileEntry: FileLoadLogEntry = {
@@ -5965,6 +5976,20 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }
     },
 
+    closeStencil: (stencilId) => {
+      if (stencilId.startsWith('builtin-')) return;
+      const { stencils, editingMaster } = get();
+      const target = stencils.find((s) => s.id === stencilId);
+      if (!target) return;
+      if (editingMaster && editingMaster.stencilId === stencilId) {
+        get().finishEditMaster(false);
+      }
+      set((state) => ({
+        stencils: state.stencils.filter((s) => s.id !== stencilId),
+        statusMessage: `Closed stencil "${target.title}".`,
+      }));
+    },
+
     createCustomStencil: (title) => {
       const cleanTitle = title.trim() || 'Custom Stencil';
       const id = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -5973,6 +5998,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         title: cleanTitle,
         fileName: `${cleanTitle.replace(/\s+/g, '_')}.vssx`,
         readOnly: false,
+        isDirty: true,
         masters: [],
       };
       set((state) => ({
@@ -6012,7 +6038,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       set({
         stencils: stencils.map((s) =>
-          s.id === stencilId ? { ...s, masters: [...s.masters, master] } : s,
+          s.id === stencilId ? { ...s, isDirty: true, masters: [...s.masters, master] } : s,
         ),
         statusMessage: `Added "${masterName}" to stencil "${stencil.title}".`,
       });
@@ -6114,25 +6140,36 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       let actions = 0;
       let flags = 0;
       let count = 0;
+      let modifiedStencils = 0;
       const next = stencils.map((st) => {
         if (st.id.startsWith('builtin-')) return st;
         count += 1;
+        let stFrozen = 0;
+        let stActions = 0;
+        let stFlags = 0;
         const masters = st.masters.map((m) => {
           const clone = structuredClone(m);
           const r = sanitizeColouring(clone.shapes);
-          frozen += r.frozenCells;
-          actions += r.removedActions;
-          flags += r.removedFlags;
+          stFrozen += r.frozenCells;
+          stActions += r.removedActions;
+          stFlags += r.removedFlags;
           return clone;
         });
-        return { ...st, masters };
+        frozen += stFrozen;
+        actions += stActions;
+        flags += stFlags;
+        const changed = stFrozen + stActions + stFlags > 0;
+        if (changed) modifiedStencils += 1;
+        return changed ? { ...st, isDirty: true, masters } : { ...st, masters };
       });
       set({
         stencils: next,
         statusMessage:
           count === 0
             ? 'Sanitize Colouring: no opened (non built-in) stencils to sanitize.'
-            : `Sanitize Colouring (${count} stencil${count === 1 ? '' : 's'}): froze ${frozen} cells, removed ${actions} actions and ${flags} flags. Export the stencil to save it.`,
+            : frozen + actions + flags === 0
+              ? `Sanitize Colouring (${count} stencil${count === 1 ? '' : 's'}): already clean.`
+              : `Sanitize Colouring (${modifiedStencils}/${count} stencil${count === 1 ? '' : 's'}): froze ${frozen} cells, removed ${actions} actions and ${flags} flags. Export modified stencils to save.`,
       });
     },
 
@@ -6155,7 +6192,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       set({
         stencils: stencils.map((s) =>
-          s.id === stencilId ? { ...s, masters: nextMasters } : s,
+          s.id === stencilId ? { ...s, isDirty: true, masters: nextMasters } : s,
         ),
         statusMessage: `Added section header "${header.name}" to "${stencil.title}".`,
       });
@@ -6170,6 +6207,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           if (s.id !== stencilId) return s;
           return {
             ...s,
+            isDirty: true,
             masters: s.masters.map((m) => {
               if (m.id !== masterId) return m;
               const formatted = isSectionDividerMaster(m)
@@ -6186,7 +6224,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       set((state) => ({
         stencils: state.stencils.map((s) =>
           s.id === stencilId
-            ? { ...s, masters: s.masters.filter((m) => m.id !== masterId) }
+            ? { ...s, isDirty: true, masters: s.masters.filter((m) => m.id !== masterId) }
             : s,
         ),
         statusMessage: 'Removed item from stencil.',
@@ -6215,7 +6253,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
         set({
           stencils: stencils.map((s) =>
-            s.id === sourceStencilId ? { ...s, masters: nextMasters } : s,
+            s.id === sourceStencilId ? { ...s, isDirty: true, masters: nextMasters } : s,
           ),
           statusMessage: `Moved "${item.name.replace(/^[-\s]+|[-\s]+$/g, '') || item.name}" in "${source.title}".`,
         });
@@ -6239,8 +6277,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       set({
         stencils: stencils.map((s) => {
-          if (s.id === sourceStencilId) return { ...s, masters: nextSourceMasters };
-          if (s.id === targetStencilId) return { ...s, masters: nextTargetMasters };
+          if (s.id === sourceStencilId) return { ...s, isDirty: true, masters: nextSourceMasters };
+          if (s.id === targetStencilId) return { ...s, isDirty: true, masters: nextTargetMasters };
           return s;
         }),
         statusMessage: `Moved "${movedItem.name.replace(/^[-\s]+|[-\s]+$/g, '') || movedItem.name}" to "${target.title}".`,
@@ -6252,7 +6290,13 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!stencil) {
         throw new Error(`Stencil "${stencilId}" not found.`);
       }
-      return exportStencilToVssx(stencil);
+      const bytes = await exportStencilToVssx(stencil);
+      set((state) => ({
+        stencils: state.stencils.map((s) =>
+          s.id === stencilId ? { ...s, isDirty: false } : s,
+        ),
+      }));
+      return bytes;
     },
 
     startEditMaster: (stencilId, masterId) => {
@@ -6308,6 +6352,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           if (st.id !== editingMaster.stencilId) return st;
           return {
             ...st,
+            isDirty: true,
             masters: st.masters.map((m) =>
               m.id === editingMaster.masterId ? { ...m, shapes: updatedShapes } : m,
             ),

@@ -478,7 +478,8 @@ describe.skipIf(!fs.existsSync(TWR_PRI_FILE))('TWR PRI.vsdx sanitize & quick sty
 });
 
 describe.skipIf(!fs.existsSync(STENCILS_DIR))('reference stencils sanitizeColouring', () => {
-  it('leaves zero remaining IsFor* references across all reference .vssx stencils', async () => {
+  it('leaves zero remaining IsFor* references across all reference .vssx stencils and round-trips export', async () => {
+    const { exportStencilToVssx } = await import('@/core/stencils/stencilManager');
     const files = fs.readdirSync(STENCILS_DIR).filter((f) => f.endsWith('.vssx')).sort();
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
@@ -487,12 +488,74 @@ describe.skipIf(!fs.existsSync(STENCILS_DIR))('reference stencils sanitizeColour
         file,
       );
       let remaining = 0;
-      for (const m of stencil.masters) {
+      let hasFlagsAfter = false;
+      const sanitizedMasters = stencil.masters.map((m) => {
         const clone = structuredClone(m);
         const r = sanitizeColouring(clone.shapes);
         remaining += r.remainingReferences;
-      }
+        if (clone.shapes.some((s) => hasColouringFlags(s))) {
+          hasFlagsAfter = true;
+        }
+        return clone;
+      });
       expect(remaining, `${file} should have 0 remaining IsFor* refs`).toBe(0);
+      expect(hasFlagsAfter, `${file} should have no colouring flags after`).toBe(false);
+
+      const exportedBytes = await exportStencilToVssx({ ...stencil, masters: sanitizedMasters });
+      const { stencil: reloaded, warnings } = await loadStencilFromBytes(exportedBytes, file);
+      expect(warnings, `${file} reload warnings`).toEqual([]);
+      expect(reloaded.masters.length, `${file} master count`).toBe(stencil.masters.length);
+      for (const rm of reloaded.masters) {
+        expect(rm.shapes.some((s) => hasColouringFlags(s)), `${file} ${rm.name} reloaded flags`).toBe(false);
+      }
     }
+  }, 15_000);
+
+  it('tracks isDirty on opened stencils across sanitizeOpenStencilsColouring, exportStencil, and closeStencil', async () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+
+    // Open two real stencils (one with flags, one already clean)
+    const sheetBasicsBytes = new Uint8Array(
+      fs.readFileSync(path.join(STENCILS_DIR, 'TDP - Sheet Basics.vssx')),
+    );
+    const om200LayoutBytes = new Uint8Array(
+      fs.readFileSync(path.join(STENCILS_DIR, 'TDP - OM-200 Config Layout.vssx')),
+    );
+    await useEditorStore.getState().openStencilFile(sheetBasicsBytes, 'TDP - Sheet Basics.vssx');
+    await useEditorStore.getState().openStencilFile(om200LayoutBytes, 'TDP - OM-200 Config Layout.vssx');
+
+    const loaded = useEditorStore.getState().stencils.filter((s) => !s.id.startsWith('builtin-'));
+    expect(loaded.length).toBeGreaterThanOrEqual(2);
+    const basics = loaded.find((s) => s.fileName === 'TDP - Sheet Basics.vssx')!;
+    const clean = loaded.find((s) => s.fileName === 'TDP - OM-200 Config Layout.vssx')!;
+    expect(basics.isDirty).toBe(false);
+    expect(clean.isDirty).toBe(false);
+
+    useEditorStore.getState().sanitizeOpenStencilsColouring();
+
+    const afterSanitize = useEditorStore.getState().stencils;
+    const basicsAfter = afterSanitize.find((s) => s.id === basics.id)!;
+    const cleanAfter = afterSanitize.find((s) => s.id === clean.id)!;
+    expect(basicsAfter.isDirty).toBe(true);
+    expect(cleanAfter.isDirty).toBe(false);
+    for (const m of basicsAfter.masters) {
+      expect(m.shapes.some((s) => hasColouringFlags(s))).toBe(false);
+    }
+
+    await useEditorStore.getState().exportStencil(basics.id);
+    expect(
+      useEditorStore.getState().stencils.find((s) => s.id === basics.id)?.isDirty,
+    ).toBe(false);
+
+    // Built-in stencils cannot be closed; opened stencils can
+    const builtinId = useEditorStore.getState().stencils.find((s) => s.id.startsWith('builtin-'))!.id;
+    useEditorStore.getState().closeStencil(builtinId);
+    expect(useEditorStore.getState().stencils.some((s) => s.id === builtinId)).toBe(true);
+
+    useEditorStore.getState().closeStencil(basics.id);
+    useEditorStore.getState().closeStencil(clean.id);
+    expect(useEditorStore.getState().stencils.some((s) => s.id === basics.id)).toBe(false);
+    expect(useEditorStore.getState().stencils.some((s) => s.id === clean.id)).toBe(false);
   });
 });
