@@ -478,7 +478,24 @@ const DEFAULT_SNAP_OPTIONS: SnapOptions = {
 // Module-Scope Engine Instances
 // ---------------------------------------------------------------------------
 
-const commandStack = new CommandStack<VDocument>({ maxDepth: 100 });
+const INITIAL_DOC_ID = 'doc-1';
+let nextDocSessionSeq = 2;
+const commandStacks = new Map<string, CommandStack<VDocument>>();
+let commandStack = new CommandStack<VDocument>({ maxDepth: 100 });
+commandStacks.set(INITIAL_DOC_ID, commandStack);
+
+export interface OpenDocumentSession {
+  id: string;
+  doc: VDocument;
+  activePageId: number;
+  selectedShapeIds: number[];
+  zoom: number;
+  panX: number;
+  panY: number;
+  guidesByPage: Record<number, GuideLine[]>;
+  hasUnsavedChanges: boolean;
+  legacyUpgradePrompt: boolean;
+}
 const evaluator = new ShapeSheetEvaluator();
 const DEFAULT_STENCILS: VStencil[] = getDefaultStencils();
 
@@ -1400,6 +1417,8 @@ export interface PageDocumentSetupPatch {
 
 export interface EditorState {
   // Core Document & Selection
+  openDocuments: OpenDocumentSession[];
+  activeDocumentId: string;
   doc: VDocument;
   activePageId: number;
   selectedShapeIds: number[];
@@ -1646,6 +1665,8 @@ export interface EditorState {
 
   // File I/O & Templates
   newDocument: (template?: TemplateId) => void;
+  switchDocument: (docId: string) => void;
+  closeDocument: (docId: string) => void;
   openFileBytes: (bytes: Uint8Array, fileName: string) => Promise<void>;
   saveDocumentBytes: (format?: VsdxOutputFormat) => Promise<Uint8Array>;
 }
@@ -1694,10 +1715,28 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     commitDoc(nextDoc, pageId, extra);
   };
 
+  const initialDoc = initialStarter.doc;
+  const initialPageId = initialDoc.pages[0]?.id ?? 0;
+
   return {
     // Initial State
-    doc: initialStarter.doc,
-    activePageId: 0,
+    openDocuments: [
+      {
+        id: INITIAL_DOC_ID,
+        doc: initialDoc,
+        activePageId: initialPageId,
+        selectedShapeIds: initialStarter.selectedIds,
+        zoom: 0.7,
+        panX: 0,
+        panY: 0,
+        guidesByPage: {},
+        hasUnsavedChanges: false,
+        legacyUpgradePrompt: false,
+      },
+    ],
+    activeDocumentId: INITIAL_DOC_ID,
+    doc: initialDoc,
+    activePageId: initialPageId,
     selectedShapeIds: initialStarter.selectedIds,
     selectedConnectionPoint: null,
     editingTextShapeId: null,
@@ -6831,11 +6870,50 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     // File I/O & Templates
     // -----------------------------------------------------------------------
     newDocument: (template = 'flowchart') => {
-      commandStack.clear();
+      const prevState = get();
+      const updatedPrev = prevState.openDocuments.map((s) =>
+        s.id === prevState.activeDocumentId
+          ? {
+              ...s,
+              doc: prevState.doc,
+              activePageId: prevState.activePageId,
+              selectedShapeIds: prevState.selectedShapeIds,
+              zoom: prevState.zoom,
+              panX: prevState.panX,
+              panY: prevState.panY,
+              guidesByPage: prevState.guidesByPage,
+              hasUnsavedChanges: prevState.hasUnsavedChanges,
+              legacyUpgradePrompt: prevState.legacyUpgradePrompt,
+            }
+          : s,
+      );
+
+      const newId = `doc-${nextDocSessionSeq++}`;
+      const nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
+      commandStacks.set(newId, nextStack);
+      commandStack = nextStack;
+
       const { doc, selectedIds } = createTemplateDocument(template);
-      set({
+      const nextPageId = doc.pages[0]?.id ?? 0;
+      const nextZoom = template === 'blank' ? 0.7 : 0.9;
+      const nextSession: OpenDocumentSession = {
+        id: newId,
         doc,
-        activePageId: doc.pages[0]?.id ?? 0,
+        activePageId: nextPageId,
+        selectedShapeIds: selectedIds,
+        zoom: nextZoom,
+        panX: 0,
+        panY: 0,
+        guidesByPage: {},
+        hasUnsavedChanges: false,
+        legacyUpgradePrompt: false,
+      };
+
+      set({
+        openDocuments: [...updatedPrev, nextSession],
+        activeDocumentId: newId,
+        doc,
+        activePageId: nextPageId,
         selectedShapeIds: selectedIds,
         selectedConnectionPoint: null,
         editingTextShapeId: null,
@@ -6847,10 +6925,154 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         guidesByPage: {},
         panX: 0,
         panY: 0,
-        zoom: template === 'blank' ? 0.7 : 0.9,
+        zoom: nextZoom,
         activeInspectorTab: 'details',
         showBackstage: false,
         statusMessage: `Created new ${template} drawing.`,
+        ...syncHistory(),
+      });
+    },
+
+    switchDocument: (docId) => {
+      const state = get();
+      if (docId === state.activeDocumentId) return;
+      const target = state.openDocuments.find((s) => s.id === docId);
+      if (!target) return;
+
+      const updatedSessions = state.openDocuments.map((s) =>
+        s.id === state.activeDocumentId
+          ? {
+              ...s,
+              doc: state.doc,
+              activePageId: state.activePageId,
+              selectedShapeIds: state.selectedShapeIds,
+              zoom: state.zoom,
+              panX: state.panX,
+              panY: state.panY,
+              guidesByPage: state.guidesByPage,
+              hasUnsavedChanges: state.hasUnsavedChanges,
+              legacyUpgradePrompt: state.legacyUpgradePrompt,
+            }
+          : s,
+      );
+
+      let nextStack = commandStacks.get(docId);
+      if (!nextStack) {
+        nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
+        commandStacks.set(docId, nextStack);
+      }
+      commandStack = nextStack;
+
+      set({
+        openDocuments: updatedSessions,
+        activeDocumentId: docId,
+        doc: target.doc,
+        activePageId: target.activePageId,
+        selectedShapeIds: target.selectedShapeIds,
+        selectedConnectionPoint: null,
+        editingTextShapeId: null,
+        activeTextSelection: null,
+        editingMaster: null,
+        zoom: target.zoom,
+        panX: target.panX,
+        panY: target.panY,
+        guidesByPage: target.guidesByPage,
+        hasUnsavedChanges: target.hasUnsavedChanges,
+        legacyUpgradePrompt: target.legacyUpgradePrompt,
+        statusMessage: `Switched to "${target.doc.metadata.fileName}".`,
+        ...syncHistory(),
+      });
+    },
+
+    closeDocument: (docId) => {
+      const state = get();
+      const idx = state.openDocuments.findIndex((s) => s.id === docId);
+      if (idx === -1) return;
+      const closedName =
+        docId === state.activeDocumentId
+          ? state.doc.metadata.fileName
+          : state.openDocuments[idx].doc.metadata.fileName;
+
+      if (state.openDocuments.length <= 1) {
+        commandStacks.delete(docId);
+        const newId = `doc-${nextDocSessionSeq++}`;
+        const nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
+        commandStacks.set(newId, nextStack);
+        commandStack = nextStack;
+        const { doc, selectedIds } = createTemplateDocument('blank');
+        const nextPageId = doc.pages[0]?.id ?? 0;
+        set({
+          openDocuments: [
+            {
+              id: newId,
+              doc,
+              activePageId: nextPageId,
+              selectedShapeIds: selectedIds,
+              zoom: 0.7,
+              panX: 0,
+              panY: 0,
+              guidesByPage: {},
+              hasUnsavedChanges: false,
+              legacyUpgradePrompt: false,
+            },
+          ],
+          activeDocumentId: newId,
+          doc,
+          activePageId: nextPageId,
+          selectedShapeIds: selectedIds,
+          selectedConnectionPoint: null,
+          editingTextShapeId: null,
+          activeTextSelection: null,
+          editingMaster: null,
+          diagnostics: [],
+          legacyUpgradePrompt: false,
+          hasUnsavedChanges: false,
+          guidesByPage: {},
+          panX: 0,
+          panY: 0,
+          zoom: 0.7,
+          statusMessage: `Closed "${closedName}".`,
+          ...syncHistory(),
+        });
+        return;
+      }
+
+      const remaining = state.openDocuments.filter((s) => s.id !== docId);
+      commandStacks.delete(docId);
+
+      if (docId !== state.activeDocumentId) {
+        set({
+          openDocuments: remaining,
+          statusMessage: `Closed "${closedName}".`,
+        });
+        return;
+      }
+
+      const nextTarget = remaining[Math.min(idx, remaining.length - 1)];
+      let nextStack = commandStacks.get(nextTarget.id);
+      if (!nextStack) {
+        nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
+        commandStacks.set(nextTarget.id, nextStack);
+      }
+      commandStack = nextStack;
+
+      set({
+        openDocuments: remaining,
+        activeDocumentId: nextTarget.id,
+        doc: nextTarget.doc,
+        activePageId: nextTarget.activePageId,
+        selectedShapeIds: nextTarget.selectedShapeIds,
+        selectedConnectionPoint: null,
+        editingTextShapeId: null,
+        activeTextSelection: null,
+        editingMaster: null,
+        zoom: nextTarget.zoom,
+        panX: nextTarget.panX,
+        panY: nextTarget.panY,
+        guidesByPage: nextTarget.guidesByPage,
+        hasUnsavedChanges: nextTarget.hasUnsavedChanges,
+        legacyUpgradePrompt: nextTarget.legacyUpgradePrompt,
+        statusMessage: `Closed "${closedName}". Switched to "${nextTarget.doc.metadata.fileName}".`,
         ...syncHistory(),
       });
     },
@@ -6885,7 +7107,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           loadedDoc.pages.push(createPage({ id: 0, name: 'Page-1' }));
         }
 
-        commandStack.clear();
+        const newDocId = `doc-${nextDocSessionSeq++}`;
+        const nextStack = new CommandStack<VDocument>({ maxDepth: 100 });
+        commandStacks.set(newDocId, nextStack);
+        commandStack = nextStack;
         const evalRes = evaluator.evaluateDocument(loadedDoc);
         const evalErrors = evalRes.errors.map((e) => `Formula error in ${e.cellKey}: ${e.error}`);
         const cycleErrors = evalRes.cycles.map((c) => `Circular reference detected: ${c.join(' -> ')}`);
@@ -6956,28 +7181,62 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           summary: isLegacy ? 'Legacy binary file upgraded in memory' : 'Drawing opened',
         };
 
-        set((state) => ({
-          doc: loadedDoc,
-          activePageId: loadedDoc.pages[0].id,
-          selectedShapeIds: [],
-          selectedConnectionPoint: null,
-          editingTextShapeId: null,
-          activeTextSelection: null,
-          editingMaster: null,
-          diagnostics: [...warnings, ...evalErrors, ...cycleErrors],
-          fileLoadLog: [...state.fileLoadLog, fileEntry],
-          activityLog: appendActivityLog(state.activityLog, logEntries),
-          legacyUpgradePrompt: isLegacy,
-          hasUnsavedChanges: false,
-          activeInspectorTab: 'details',
-          showBackstage: false,
-          panX: 0,
-          panY: 0,
-          statusMessage: isLegacy
-            ? `Opened legacy file "${fileName}". Save will upgrade to .vsdx.`
-            : `Opened "${fileName}".`,
-          ...syncHistory(),
-        }));
+        set((state) => {
+          const updatedPrev = state.openDocuments.map((s) =>
+            s.id === state.activeDocumentId
+              ? {
+                  ...s,
+                  doc: state.doc,
+                  activePageId: state.activePageId,
+                  selectedShapeIds: state.selectedShapeIds,
+                  zoom: state.zoom,
+                  panX: state.panX,
+                  panY: state.panY,
+                  guidesByPage: state.guidesByPage,
+                  hasUnsavedChanges: state.hasUnsavedChanges,
+                  legacyUpgradePrompt: state.legacyUpgradePrompt,
+                }
+              : s,
+          );
+          const nextPageId = loadedDoc.pages[0].id;
+          const nextSession: OpenDocumentSession = {
+            id: newDocId,
+            doc: loadedDoc,
+            activePageId: nextPageId,
+            selectedShapeIds: [],
+            zoom: state.zoom,
+            panX: 0,
+            panY: 0,
+            guidesByPage: {},
+            hasUnsavedChanges: false,
+            legacyUpgradePrompt: isLegacy,
+          };
+          return {
+            openDocuments: [...updatedPrev, nextSession],
+            activeDocumentId: newDocId,
+            doc: loadedDoc,
+            activePageId: nextPageId,
+            selectedShapeIds: [],
+            selectedConnectionPoint: null,
+            editingTextShapeId: null,
+            activeTextSelection: null,
+            editingMaster: null,
+            diagnostics: [...warnings, ...evalErrors, ...cycleErrors],
+            fileLoadLog: [...state.fileLoadLog, fileEntry],
+            activityLog: appendActivityLog(state.activityLog, logEntries),
+            legacyUpgradePrompt: isLegacy,
+            hasUnsavedChanges: false,
+            guidesByPage: {},
+            activeInspectorTab: 'details',
+            showBackstage: false,
+            panX: 0,
+            panY: 0,
+            statusMessage: isLegacy
+              ? `Opened legacy file "${fileName}". Save will upgrade to .vsdx.`
+              : `Opened "${fileName}".`,
+            ...syncHistory(),
+          };
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const fileEntry: FileLoadLogEntry = {
