@@ -90,6 +90,7 @@ import {
   resolvePaperKindForSize,
   type PaperSizeId,
 } from '@/core/formats/print/tiling';
+import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import type { RouteStyle } from '@/core/routing/connectorRouter';
 import {
   resolveEffectiveSections,
@@ -1521,19 +1522,22 @@ export function Ribbon() {
             </button>
           );
         })}
-        <button
-          type="button"
-          aria-expanded={showRibbon}
-          aria-label={showRibbon ? 'Collapse Ribbon' : 'Expand Ribbon'}
-          title={showRibbon ? 'Collapse Ribbon (Ctrl+F1)' : 'Expand Ribbon (Ctrl+F1)'}
-          onClick={() => {
-            if (showRibbon) setPopover(null);
-            toggleViewOption('showRibbon');
-          }}
-          className="ml-auto mb-0.5 flex h-5 w-6 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/15 hover:text-white"
-        >
-          {showRibbon ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <DownloadLatestButton />
+          <button
+            type="button"
+            aria-expanded={showRibbon}
+            aria-label={showRibbon ? 'Collapse Ribbon' : 'Expand Ribbon'}
+            title={showRibbon ? 'Collapse Ribbon (Ctrl+F1)' : 'Expand Ribbon (Ctrl+F1)'}
+            onClick={() => {
+              if (showRibbon) setPopover(null);
+              toggleViewOption('showRibbon');
+            }}
+            className="mb-0.5 flex h-5 w-6 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            {showRibbon ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
       </div>
 
       {/* Ribbon Body (90px) */}
