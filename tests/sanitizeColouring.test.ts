@@ -559,3 +559,82 @@ describe.skipIf(!fs.existsSync(STENCILS_DIR))('reference stencils sanitizeColour
     expect(useEditorStore.getState().stencils.some((s) => s.id === clean.id)).toBe(false);
   });
 });
+
+describe('Tooling Recolor & Remove by Color (with Undo/Redo)', () => {
+  it('recolors matching shapes from one style to another and removes shapes by color with Undo/Redo', () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+
+    // Create 3 shapes: Installing green, Removal red, and a borderless Removal red text box
+    const installBox = createShape({ id: 701, width: 2, height: 1, pinX: 3, pinY: 5, text: 'Install' });
+    installBox.sheet.cells.LineColor = createCell('LineColor', '#00B050', { unit: 'COLOR' });
+    installBox.sheet.cells.FillForegnd = createCell('FillForegnd', '#EBF1DF', { unit: 'COLOR' });
+    installBox.sheet.sections.Character = {
+      name: 'Character',
+      cells: {},
+      rows: [{ index: 0, cells: { Color: createCell('Color', '#00B050', { unit: 'COLOR' }) } }],
+    };
+
+    const removeBox = createShape({ id: 702, width: 2, height: 1, pinX: 6, pinY: 5, text: 'Remove' });
+    removeBox.sheet.cells.LineColor = createCell('LineColor', '#FF0000', { unit: 'COLOR' });
+    removeBox.sheet.cells.FillForegnd = createCell('FillForegnd', '#F2DCDA', { unit: 'COLOR' });
+    removeBox.sheet.sections.Character = {
+      name: 'Character',
+      cells: {},
+      rows: [{ index: 0, cells: { Color: createCell('Color', '#FF0000', { unit: 'COLOR' }) } }],
+    };
+
+    const borderlessRedText = createShape({ id: 703, width: 2, height: 1, pinX: 9, pinY: 5, text: 'Note' });
+    borderlessRedText.sheet.cells.LinePattern = createCell('LinePattern', 0, { unit: 'NUM' });
+    borderlessRedText.sheet.cells.FillPattern = createCell('FillPattern', 0, { unit: 'NUM' });
+    borderlessRedText.sheet.sections.Character = {
+      name: 'Character',
+      cells: {},
+      rows: [{ index: 0, cells: { Color: createCell('Color', '#FF0000', { unit: 'COLOR' }) } }],
+    };
+
+    const baseDoc = useEditorStore.getState().doc;
+    const pid = baseDoc.pages[0].id;
+    useEditorStore.setState({
+      doc: {
+        ...baseDoc,
+        pages: [{ ...baseDoc.pages[0], shapes: [installBox, removeBox, borderlessRedText] }],
+      },
+      activePageId: pid,
+    });
+
+    // 1. Recolor Installing -> Default
+    useEditorStore.getState().recolorShapesByStyle('Installing', 'Default');
+    let d = useEditorStore.getState().doc;
+    let s701 = findShapeDeep(d.pages[0].shapes, 701)!;
+    expect(s701.sheet.cells.LineColor?.value.toUpperCase()).toBe('#000000');
+    expect(s701.sheet.cells.FillForegnd?.value.toUpperCase()).toBe('#FFFFFF');
+    expect(s701.sheet.sections.Character?.rows[0].cells.Color?.value.toUpperCase()).toBe('#000000');
+
+    // Undo Recolor restores Installing green
+    useEditorStore.getState().undo();
+    d = useEditorStore.getState().doc;
+    s701 = findShapeDeep(d.pages[0].shapes, 701)!;
+    expect(s701.sheet.cells.LineColor?.value.toUpperCase()).toBe('#00B050');
+
+    // Redo Recolor reapplies Default
+    useEditorStore.getState().redo();
+    d = useEditorStore.getState().doc;
+    expect(findShapeDeep(d.pages[0].shapes, 701)!.sheet.cells.LineColor?.value.toUpperCase()).toBe('#000000');
+
+    // 2. Remove by Color (Removal) deletes 702 & 703, keeps 701
+    useEditorStore.getState().removeShapesByStyle('Removal');
+    d = useEditorStore.getState().doc;
+    expect(d.pages[0].shapes.map((s) => s.id)).toEqual([701]);
+
+    // Undo Remove restores 702 & 703
+    useEditorStore.getState().undo();
+    d = useEditorStore.getState().doc;
+    expect(d.pages[0].shapes.map((s) => s.id)).toEqual([701, 702, 703]);
+
+    // Redo Remove deletes them again
+    useEditorStore.getState().redo();
+    d = useEditorStore.getState().doc;
+    expect(d.pages[0].shapes.map((s) => s.id)).toEqual([701]);
+  });
+});

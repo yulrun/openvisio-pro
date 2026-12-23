@@ -81,6 +81,7 @@ import {
   createCell,
   createShape,
   getNextShapeId,
+  SHAPE_STYLE_PRESETS,
   VISIO_STANDARD_COLORS,
 } from '@/core/document/factory';
 import {
@@ -157,15 +158,7 @@ const VISIO_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#B91C1C', label: 'Alert Red' },
 ];
 
-const QUICK_STYLES: ReadonlyArray<{ label: string; fill: string; line: string; text: string }> = [
-  { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000' },
-  { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050' },
-  { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0' },
-  { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000' },
-  { label: 'Outside Agency', fill: '#EAE0D6', line: '#996633', text: '#996633' },
-  { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0' },
-  { label: 'Modified', fill: '#FBE8F7', line: '#FF33CC', text: '#FF33CC' },
-];
+const QUICK_STYLES = SHAPE_STYLE_PRESETS;
 
 const FONT_SIZES_PT: readonly number[] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
@@ -434,6 +427,11 @@ export function Ribbon() {
   const addPage = useEditorStore((s) => s.addPage);
   const sanitizeStencilColouring = useEditorStore((s) => s.sanitizeStencilColouring);
   const sanitizeOpenStencilsColouring = useEditorStore((s) => s.sanitizeOpenStencilsColouring);
+  const recolorShapesByStyle = useEditorStore((s) => s.recolorShapesByStyle);
+  const removeShapesByStyle = useEditorStore((s) => s.removeShapesByStyle);
+  const [recolorFrom, setRecolorFrom] = useState<string>(QUICK_STYLES[1].label);
+  const [recolorTo, setRecolorTo] = useState<string>(QUICK_STYLES[0].label);
+  const [removeStyleLabel, setRemoveStyleLabel] = useState<string>(QUICK_STYLES[3].label);
   const addShape = useEditorStore((s) => s.addShape);
   const addShapeDataRow = useEditorStore((s) => s.addShapeDataRow);
   const stencils = useEditorStore((s) => s.stencils);
@@ -2006,56 +2004,124 @@ export function Ribbon() {
 
             {/* Tooling */}
             <RibbonGroup title="Tooling">
-              <div className="flex items-center gap-0.5">
-                <RibbonBtn
-                  icon={
-                    <span className="relative inline-flex h-5 w-5 items-center justify-center">
-                      <svg width="15" height="19" viewBox="0 0 22 28" aria-hidden="true">
+              <div className="flex items-center gap-1.5">
+                {/* Stacked compact Sanitize buttons */}
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
+                    onClick={() => sanitizeStencilColouring()}
+                    className="flex h-6 items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
+                  >
+                    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                      <svg width="11" height="14" viewBox="0 0 22 28" aria-hidden="true">
                         <path
                           d="M1 1 H15 L21 7 V27 H1 Z"
                           fill="#FFFFFF"
                           stroke="#2B579A"
-                          strokeWidth="1.4"
+                          strokeWidth="1.6"
                           strokeLinejoin="round"
                         />
                         <path
                           d="M15 1 V7 H21"
                           fill="#D6E4F7"
                           stroke="#2B579A"
-                          strokeWidth="1.2"
+                          strokeWidth="1.4"
                           strokeLinejoin="round"
                         />
-                        <line x1="5" y1="11" x2="17" y2="11" stroke="#7EA3D1" strokeWidth="1.2" />
-                        <line x1="5" y1="15" x2="17" y2="15" stroke="#7EA3D1" strokeWidth="1.2" />
-                        <line x1="5" y1="19" x2="14" y2="19" stroke="#7EA3D1" strokeWidth="1.2" />
-                        <line x1="5" y1="23" x2="11" y2="23" stroke="#7EA3D1" strokeWidth="1.2" />
+                        <line x1="5" y1="11" x2="17" y2="11" stroke="#7EA3D1" strokeWidth="1.3" />
+                        <line x1="5" y1="16" x2="17" y2="16" stroke="#7EA3D1" strokeWidth="1.3" />
+                        <line x1="5" y1="21" x2="13" y2="21" stroke="#7EA3D1" strokeWidth="1.3" />
                       </svg>
                       <Sparkles
-                        className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
-                        strokeWidth={2.2}
+                        className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                        strokeWidth={2.3}
                       />
                     </span>
-                  }
-                  label="Sanitize Sheet"
-                  title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
-                  onClick={() => sanitizeStencilColouring()}
-                  compact
-                />
-                <RibbonBtn
-                  icon={
-                    <span className="relative inline-flex h-5 w-5 items-center justify-center">
-                      <LayoutGrid className="h-[17px] w-[17px] text-[#2B579A]" strokeWidth={1.75} />
+                    <span className="whitespace-nowrap">Sanitize Sheet</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
+                    onClick={() => sanitizeOpenStencilsColouring()}
+                    className="flex h-6 items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
+                  >
+                    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                      <LayoutGrid className="h-3.5 w-3.5 text-[#2B579A]" strokeWidth={1.8} />
                       <Sparkles
-                        className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
-                        strokeWidth={2.2}
+                        className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                        strokeWidth={2.3}
                       />
                     </span>
-                  }
-                  label="Sanitize Stencils"
-                  title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
-                  onClick={() => sanitizeOpenStencilsColouring()}
-                  compact
-                />
+                    <span className="whitespace-nowrap">Sanitize Stencils</span>
+                  </button>
+                </div>
+
+                {/* Color-based tools: Recolor & Remove by Color */}
+                <div className="flex flex-col gap-1 border-l border-[#E1DFDD] pl-1.5">
+                  <div className="flex h-6 items-center gap-1">
+                    <span className="text-[10px] font-medium text-[#605E5C]">From</span>
+                    <select
+                      aria-label="Recolor from style"
+                      value={recolorFrom}
+                      onChange={(e) => setRecolorFrom(e.target.value)}
+                      className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                    >
+                      {QUICK_STYLES.map((s) => (
+                        <option key={s.label} value={s.label}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[10px] text-[#605E5C]">→</span>
+                    <select
+                      aria-label="Recolor to style"
+                      value={recolorTo}
+                      onChange={(e) => setRecolorTo(e.target.value)}
+                      className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                    >
+                      {QUICK_STYLES.map((s) => (
+                        <option key={s.label} value={s.label}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      title={`Recolor all "${recolorFrom}" shapes on the active sheet to "${recolorTo}"`}
+                      onClick={() => recolorShapesByStyle(recolorFrom, recolorTo)}
+                      className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#2B579A] hover:border-[#2B579A] hover:bg-[#E1ECFA]"
+                    >
+                      <Paintbrush className="h-3 w-3" />
+                      <span>Recolor</span>
+                    </button>
+                  </div>
+
+                  <div className="flex h-6 items-center gap-1">
+                    <span className="text-[10px] font-medium text-[#605E5C]">Color</span>
+                    <select
+                      aria-label="Remove by style color"
+                      value={removeStyleLabel}
+                      onChange={(e) => setRemoveStyleLabel(e.target.value)}
+                      className="h-6 flex-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                    >
+                      {QUICK_STYLES.map((s) => (
+                        <option key={s.label} value={s.label}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      title={`Delete all "${removeStyleLabel}" shapes on the active sheet`}
+                      onClick={() => removeShapesByStyle(removeStyleLabel)}
+                      className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#A4262C] hover:border-[#A4262C]/60 hover:bg-[#FDE7E9]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Remove by Color</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </RibbonGroup>
 

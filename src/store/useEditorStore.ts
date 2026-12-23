@@ -22,6 +22,8 @@ import {
   createPage,
   createShape,
   getNextShapeId,
+  SHAPE_STYLE_PRESETS,
+  VISIO_STANDARD_COLORS,
 } from '@/core/document/factory';
 import { resolvePaperKindForSize } from '@/core/formats/print/tiling';
 import { readVsd } from '@/core/formats/vsd/chunkParsers';
@@ -1604,6 +1606,8 @@ export interface EditorState {
   rotateSelectedShapes90: (direction: 'cw' | 'ccw') => void;
   applyBooleanOp: (op: BooleanOp) => void;
   applyQuickStyle: (fill: string, line: string, textColor?: string, label?: string) => void;
+  recolorShapesByStyle: (fromStyleLabel: string, toStyleLabel: string) => void;
+  removeShapesByStyle: (styleLabel: string) => void;
   applyTheme: (themeId: ThemePresetId) => void;
   reLayoutActivePage: () => void;
   validateDiagram: () => string[];
@@ -5474,6 +5478,429 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       };
 
       runCmd(cmd, activePageId);
+    },
+
+    recolorShapesByStyle: (fromStyleLabel, toStyleLabel) => {
+      const fromPreset = SHAPE_STYLE_PRESETS.find((p) => p.label === fromStyleLabel);
+      const toPreset = SHAPE_STYLE_PRESETS.find((p) => p.label === toStyleLabel);
+      if (!fromPreset || !toPreset) return;
+      if (fromPreset.label === toPreset.label) {
+        set({ statusMessage: 'Recolor: select different source and target styles.' });
+        return;
+      }
+
+      const { doc, activePageId } = get();
+      const page = getPageById(doc, activePageId);
+      if (!page) return;
+
+      const normalizeColorHex = (d: VDocument, raw: string | undefined): string | null => {
+        if (!raw) return null;
+        const s = raw.trim();
+        if (!s || /^themed$/i.test(s) || /^inh$/i.test(s)) return null;
+        if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+        if (/^#[0-9a-f]{3}$/i.test(s)) {
+          return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toUpperCase();
+        }
+        const rgb = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(s);
+        if (rgb) {
+          const toHex = (n: string) =>
+            Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0').toUpperCase();
+          return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`;
+        }
+        const idx = Number(s);
+        if (Number.isInteger(idx) && idx >= 0) {
+          const docColor = d.colors[idx];
+          if (docColor && /^#[0-9a-f]{6}$/i.test(docColor)) return docColor.toUpperCase();
+          const stdColor = VISIO_STANDARD_COLORS[idx];
+          if (stdColor) return stdColor.toUpperCase();
+        }
+        return null;
+      };
+
+      const hexToRgbFormulaLocal = (hex: string): string => {
+        const m6 = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
+        if (!m6) return hex.trim();
+        const v = m6[1];
+        return `RGB(${parseInt(v.slice(0, 2), 16)},${parseInt(v.slice(2, 4), 16)},${parseInt(v.slice(4, 6), 16)})`;
+      };
+
+      const readResolvedNum = (
+        d: VDocument,
+        shape: VShape,
+        cellName: string,
+        fallback: number,
+      ): number => {
+        const resolved = resolveShapeCell(d, shape, cellName);
+        if (!resolved) return fallback;
+        if (typeof resolved.cell.numericValue === 'number' && Number.isFinite(resolved.cell.numericValue)) {
+          return resolved.cell.numericValue;
+        }
+        const n = Number(resolved.cell.value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+
+      const cellIsTruthy = (cell: VCell | undefined): boolean => {
+        if (!cell) return false;
+        const val = cell.numericValue ?? Number(cell.value);
+        if (Number.isFinite(val)) return val !== 0;
+        return cell.value.trim().toLowerCase() === 'true';
+      };
+
+      const getGeometrySections = (d: VDocument, shape: VShape): VSection[] => {
+        const effectiveSections = resolveEffectiveSections(d, shape);
+        return Object.entries(effectiveSections)
+          .filter(
+            ([key, entry]) =>
+              key === 'Geometry' || key.startsWith('Geometry:') || entry.section.name === 'Geometry',
+          )
+          .map(([, entry]) => entry.section);
+      };
+
+      const hasVisibleLine = (d: VDocument, shape: VShape): boolean => {
+        if (Math.round(readResolvedNum(d, shape, 'LinePattern', 1)) === 0) return false;
+        if (readResolvedNum(d, shape, 'LineWeight', 0.75 / 72) <= 0) return false;
+        const geomSections = getGeometrySections(d, shape);
+        return !(geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine)));
+      };
+
+      const hasVisibleFill = (d: VDocument, shape: VShape): boolean => {
+        if (isConnectorShape(shape)) return false;
+        if (Math.round(readResolvedNum(d, shape, 'FillPattern', 1)) === 0) return false;
+        return getGeometrySections(d, shape).some((sec) => !cellIsTruthy(sec.cells.NoFill));
+      };
+
+      const getEffectiveCharColorHexes = (d: VDocument, shape: VShape): string[] => {
+        const effSections = resolveEffectiveSections(d, shape);
+        const effChar =
+          effSections.Character ??
+          Object.values(effSections).find((e) => e.section.name === 'Character');
+        const masterShape = findMasterShape(d, shape);
+        const effectiveText = shape.text && shape.text.length > 0 ? shape.text : masterShape?.text;
+        const hasText = !!effectiveText?.some((r) => r.text.length > 0 || r.fld !== undefined);
+        const rowIndices = new Set<number>();
+        if (effChar) {
+          effChar.section.rows.forEach((r, idx) => {
+            if (!r.del) rowIndices.add(r.index ?? idx);
+          });
+        }
+        if (hasText && rowIndices.size === 0) rowIndices.add(0);
+        const out: string[] = [];
+        for (const ix of rowIndices) {
+          const cell = resolveShapeCell(d, shape, 'Color', 'Character', ix)?.cell;
+          const hex = normalizeColorHex(d, cell?.value);
+          if (hex) out.push(hex);
+        }
+        return out;
+      };
+
+      const shapeMatchesFrom = (d: VDocument, shape: VShape): boolean => {
+        const lineOk = hasVisibleLine(d, shape);
+        const fillOk = hasVisibleFill(d, shape);
+        const lineHex = lineOk
+          ? normalizeColorHex(d, resolveShapeCell(d, shape, 'LineColor')?.cell.value)
+          : null;
+        const fillHex = fillOk
+          ? normalizeColorHex(d, resolveShapeCell(d, shape, 'FillForegnd')?.cell.value)
+          : null;
+        const textHexes = getEffectiveCharColorHexes(d, shape);
+
+        const targetLine = fromPreset.line.toUpperCase();
+        const targetFill = fromPreset.fill.toUpperCase();
+        const targetText = fromPreset.text.toUpperCase();
+
+        if (lineHex !== null) {
+          if (lineHex !== targetLine) return false;
+          if (textHexes.length > 0 && !textHexes.some((t) => t === targetText)) return false;
+          return true;
+        }
+        if (textHexes.length > 0) {
+          return textHexes.some((t) => t === targetText);
+        }
+        if (fillHex !== null) {
+          return fillHex === targetFill;
+        }
+        return false;
+      };
+
+      const nextShapes = structuredClone(page.shapes);
+      const lineFormula = hexToRgbFormulaLocal(toPreset.line);
+      const fillFormula = hexToRgbFormulaLocal(toPreset.fill);
+      const textFormula = hexToRgbFormulaLocal(toPreset.text);
+      let updatedCount = 0;
+
+      const visit = (shape: VShape): void => {
+        if (shapeMatchesFrom(doc, shape)) {
+          let touched = false;
+          if (hasVisibleLine(doc, shape)) {
+            shape.sheet.cells.LineColor = createCell('LineColor', toPreset.line, {
+              unit: 'COLOR',
+              formula: lineFormula,
+            });
+            touched = true;
+          }
+          if (hasVisibleFill(doc, shape)) {
+            shape.sheet.cells.FillForegnd = createCell('FillForegnd', toPreset.fill, {
+              unit: 'COLOR',
+              formula: fillFormula,
+            });
+            touched = true;
+          }
+          const effSections = resolveEffectiveSections(doc, shape);
+          const effChar =
+            effSections.Character ??
+            Object.values(effSections).find((e) => e.section.name === 'Character');
+          const masterShape = findMasterShape(doc, shape);
+          const effectiveText = shape.text && shape.text.length > 0 ? shape.text : masterShape?.text;
+          const hasText = !!effectiveText?.some((r) => r.text.length > 0 || r.fld !== undefined);
+          const localCharKey = Object.prototype.hasOwnProperty.call(shape.sheet.sections, 'Character')
+            ? 'Character'
+            : (Object.entries(shape.sheet.sections).find(([, s]) => s.name === 'Character')?.[0] ??
+              'Character');
+          const existingCharSec = shape.sheet.sections[localCharKey];
+          const rowIndices = new Set<number>();
+          if (effChar) {
+            effChar.section.rows.forEach((r, idx) => {
+              if (!r.del) rowIndices.add(r.index ?? idx);
+            });
+          }
+          if (existingCharSec) {
+            existingCharSec.rows.forEach((r, idx) => {
+              if (!r.del) rowIndices.add(r.index ?? idx);
+            });
+          }
+          if (hasText) rowIndices.add(0);
+
+          if (rowIndices.size > 0) {
+            let charSec = existingCharSec;
+            if (!charSec) {
+              charSec = { name: 'Character', cells: {}, rows: [] };
+              shape.sheet.sections[localCharKey] = charSec;
+            }
+            for (const rowIdx of Array.from(rowIndices).sort((a, b) => a - b)) {
+              const nextCell = createCell('Color', toPreset.text, {
+                unit: 'COLOR',
+                formula: textFormula,
+              });
+              const match = charSec.rows.find(
+                (r, idx) => r.index === rowIdx || (r.index === undefined && idx === rowIdx),
+              );
+              if (match) {
+                if (match.del !== true) match.cells.Color = nextCell;
+              } else {
+                charSec.rows.push({ index: rowIdx, cells: { Color: nextCell } });
+              }
+            }
+            touched = true;
+          }
+          if (touched) updatedCount += 1;
+        }
+        for (const child of shape.shapes) {
+          visit(child);
+        }
+      };
+
+      for (const s of nextShapes) visit(s);
+
+      if (updatedCount === 0) {
+        set({ statusMessage: `Recolor: no shapes matched "${fromPreset.label}".` });
+        return;
+      }
+
+      runCmd(
+        createReplacePageShapesCommand(
+          activePageId,
+          nextShapes,
+          undefined,
+          `Recolor: ${fromPreset.label} → ${toPreset.label}`,
+        ),
+        activePageId,
+      );
+      set({
+        statusMessage: `Recolored ${updatedCount} shape${updatedCount === 1 ? '' : 's'} from ${fromPreset.label} to ${toPreset.label}.`,
+      });
+    },
+
+    removeShapesByStyle: (styleLabel) => {
+      const preset = SHAPE_STYLE_PRESETS.find((p) => p.label === styleLabel);
+      if (!preset) return;
+
+      const { doc, activePageId, selectedShapeIds } = get();
+      const page = getPageById(doc, activePageId);
+      if (!page) return;
+
+      const normalizeColorHex = (d: VDocument, raw: string | undefined): string | null => {
+        if (!raw) return null;
+        const s = raw.trim();
+        if (!s || /^themed$/i.test(s) || /^inh$/i.test(s)) return null;
+        if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+        if (/^#[0-9a-f]{3}$/i.test(s)) {
+          return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toUpperCase();
+        }
+        const rgb = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(s);
+        if (rgb) {
+          const toHex = (n: string) =>
+            Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0').toUpperCase();
+          return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`;
+        }
+        const idx = Number(s);
+        if (Number.isInteger(idx) && idx >= 0) {
+          const docColor = d.colors[idx];
+          if (docColor && /^#[0-9a-f]{6}$/i.test(docColor)) return docColor.toUpperCase();
+          const stdColor = VISIO_STANDARD_COLORS[idx];
+          if (stdColor) return stdColor.toUpperCase();
+        }
+        return null;
+      };
+
+      const readResolvedNum = (
+        d: VDocument,
+        shape: VShape,
+        cellName: string,
+        fallback: number,
+      ): number => {
+        const resolved = resolveShapeCell(d, shape, cellName);
+        if (!resolved) return fallback;
+        if (typeof resolved.cell.numericValue === 'number' && Number.isFinite(resolved.cell.numericValue)) {
+          return resolved.cell.numericValue;
+        }
+        const n = Number(resolved.cell.value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+
+      const cellIsTruthy = (cell: VCell | undefined): boolean => {
+        if (!cell) return false;
+        const val = cell.numericValue ?? Number(cell.value);
+        if (Number.isFinite(val)) return val !== 0;
+        return cell.value.trim().toLowerCase() === 'true';
+      };
+
+      const getGeometrySections = (d: VDocument, shape: VShape): VSection[] => {
+        const effectiveSections = resolveEffectiveSections(d, shape);
+        return Object.entries(effectiveSections)
+          .filter(
+            ([key, entry]) =>
+              key === 'Geometry' || key.startsWith('Geometry:') || entry.section.name === 'Geometry',
+          )
+          .map(([, entry]) => entry.section);
+      };
+
+      const hasVisibleLine = (d: VDocument, shape: VShape): boolean => {
+        if (Math.round(readResolvedNum(d, shape, 'LinePattern', 1)) === 0) return false;
+        if (readResolvedNum(d, shape, 'LineWeight', 0.75 / 72) <= 0) return false;
+        const geomSections = getGeometrySections(d, shape);
+        return !(geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine)));
+      };
+
+      const hasVisibleFill = (d: VDocument, shape: VShape): boolean => {
+        if (isConnectorShape(shape)) return false;
+        if (Math.round(readResolvedNum(d, shape, 'FillPattern', 1)) === 0) return false;
+        return getGeometrySections(d, shape).some((sec) => !cellIsTruthy(sec.cells.NoFill));
+      };
+
+      const shapeMatches = (d: VDocument, shape: VShape): boolean => {
+        const lineHex = hasVisibleLine(d, shape)
+          ? normalizeColorHex(d, resolveShapeCell(d, shape, 'LineColor')?.cell.value)
+          : null;
+        const fillHex = hasVisibleFill(d, shape)
+          ? normalizeColorHex(d, resolveShapeCell(d, shape, 'FillForegnd')?.cell.value)
+          : null;
+        const effSections = resolveEffectiveSections(d, shape);
+        const effChar =
+          effSections.Character ??
+          Object.values(effSections).find((e) => e.section.name === 'Character');
+        const masterShape = findMasterShape(d, shape);
+        const effectiveText = shape.text && shape.text.length > 0 ? shape.text : masterShape?.text;
+        const hasText = !!effectiveText?.some((r) => r.text.length > 0 || r.fld !== undefined);
+        const rowIndices = new Set<number>();
+        if (effChar) {
+          effChar.section.rows.forEach((r, idx) => {
+            if (!r.del) rowIndices.add(r.index ?? idx);
+          });
+        }
+        if (hasText && rowIndices.size === 0) rowIndices.add(0);
+        const textHexes: string[] = [];
+        for (const ix of rowIndices) {
+          const hex = normalizeColorHex(d, resolveShapeCell(d, shape, 'Color', 'Character', ix)?.cell.value);
+          if (hex) textHexes.push(hex);
+        }
+
+        const targetLine = preset.line.toUpperCase();
+        const targetFill = preset.fill.toUpperCase();
+        const targetText = preset.text.toUpperCase();
+
+        if (lineHex !== null) {
+          if (lineHex !== targetLine) return false;
+          if (textHexes.length > 0 && !textHexes.some((t) => t === targetText)) return false;
+          return true;
+        }
+        if (textHexes.length > 0) return textHexes.some((t) => t === targetText);
+        if (fillHex !== null) return fillHex === targetFill;
+        return false;
+      };
+
+      const removedIds = new Set<number>();
+      const collectIds = (s: VShape): void => {
+        removedIds.add(s.id);
+        s.shapes.forEach(collectIds);
+      };
+
+      const filterShapes = (shapes: VShape[]): VShape[] => {
+        const out: VShape[] = [];
+        for (const s of shapes) {
+          if (readBoolCell(doc, s, 'LockDelete')) {
+            if (s.shapes.length > 0) {
+              out.push({ ...s, shapes: filterShapes(s.shapes) });
+            } else {
+              out.push(s);
+            }
+            continue;
+          }
+          if (shapeMatches(doc, s)) {
+            collectIds(s);
+            continue;
+          }
+          if (s.shapes.length > 0) {
+            const nextChildren = filterShapes(s.shapes);
+            if (nextChildren.length === 0) {
+              removedIds.add(s.id);
+              continue;
+            }
+            out.push({ ...s, shapes: nextChildren });
+          } else {
+            out.push(s);
+          }
+        }
+        return out;
+      };
+
+      const nextShapes = filterShapes(structuredClone(page.shapes));
+      if (removedIds.size === 0) {
+        set({ statusMessage: `Remove by Color: no shapes matched "${preset.label}".` });
+        return;
+      }
+
+      const nextConnects = page.connects.filter(
+        (c) => !removedIds.has(c.fromSheet) && !removedIds.has(c.toSheet),
+      );
+      const survivingSelection = selectedShapeIds.filter((id) => !removedIds.has(id));
+
+      runCmd(
+        createReplacePageShapesCommand(
+          activePageId,
+          nextShapes,
+          nextConnects,
+          `Remove by Color: ${preset.label}`,
+        ),
+        activePageId,
+        {
+          selectedShapeIds: survivingSelection,
+          selectedConnectionPoint: null,
+          editingTextShapeId: null,
+        },
+      );
+      set({
+        statusMessage: `Removed ${removedIds.size} shape${removedIds.size === 1 ? '' : 's'} matching ${preset.label}.`,
+      });
     },
 
     applyTheme: (themeId) => {

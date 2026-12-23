@@ -1059,6 +1059,23 @@ export function createDocument(options?: CreateDocumentOptions): VDocument {
   return doc;
 }
 
+export interface ShapeStylePreset {
+  label: string;
+  fill: string;
+  line: string;
+  text: string;
+}
+
+export const SHAPE_STYLE_PRESETS: readonly ShapeStylePreset[] = [
+  { label: 'Default', fill: '#FFFFFF', line: '#000000', text: '#000000' },
+  { label: 'Installing', fill: '#EBF1DF', line: '#00B050', text: '#00B050' },
+  { label: 'Verification', fill: '#C6D8F0', line: '#0070C0', text: '#0070C0' },
+  { label: 'Removal', fill: '#F2DCDA', line: '#FF0000', text: '#FF0000' },
+  { label: 'Outside Agency', fill: '#EAE0D6', line: '#996633', text: '#996633' },
+  { label: 'Future', fill: '#EEEAF2', line: '#8E30A0', text: '#8E30A0' },
+  { label: 'Modified', fill: '#FBE8F7', line: '#FF33CC', text: '#FF33CC' },
+];
+
 /**
  * Recursively walk all shapes and nested group sub-shapes on a page
  * and return the next unused positive shape ID (`maxId + 1`).
