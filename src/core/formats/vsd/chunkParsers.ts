@@ -1047,6 +1047,50 @@ function parseVsd11Colors(stream: Uint8Array, colors: Record<number, string>): v
 }
 
 /**
+ * Reads the explicit child ordering of a VSD11 list chunk (`0x65` ShapeList, `0x6c` GeometryList, ...).
+ *
+ * Layout: `u32 subHeaderLength`, `u32 childrenListLength`, then `subHeaderLength` bytes of sub-header
+ * followed by `childrenListLength / 4` little-endian `u32` chunk ids giving the visual order of the
+ * child chunks (z-order for shapes, path order for geometry rows). The id array deliberately spills
+ * past the chunk's declared `dataLength` (into the chunk trailer), so it is read from the raw stream.
+ * Returns `null` when the list is absent or out of bounds.
+ */
+function readVsd11ListOrder(stream: Uint8Array, chunk: VsdChunk): number[] | null {
+  if (chunk.data.length < 8) {
+    return null;
+  }
+  const subHeaderLength = readU32LE(chunk.data, 0);
+  const childrenBytes = readU32LE(chunk.data, 4);
+  const start = chunk.dataOffset + 8 + subHeaderLength;
+  const count = Math.floor(childrenBytes / 4);
+  if (count === 0 || count > 1_000_000 || start + count * 4 > stream.length) {
+    return null;
+  }
+  const order: number[] = [];
+  for (let i = 0; i < count; i++) {
+    order.push(readU32LE(stream, start + i * 4));
+  }
+  return order;
+}
+
+/** Stable-sorts `items` by the position of their chunk id inside `order` (unlisted items keep trailing order). */
+function sortByListOrder<T>(items: T[], idOf: (item: T) => number, order: number[] | null | undefined): T[] {
+  if (!order || order.length === 0 || items.length < 2) {
+    return items;
+  }
+  const rank = new Map<number, number>();
+  order.forEach((id, i) => {
+    if (!rank.has(id)) {
+      rank.set(id, i);
+    }
+  });
+  return items
+    .map((item, i) => ({ item, i, r: rank.get(idOf(item)) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.item);
+}
+
+/**
  * Parses a single VSD11 `0x15` page stream into a `VPage`.
  *
  * Verified against real Visio 2003–2010 (v11) binary streams:
@@ -1084,6 +1128,12 @@ function parseVsd11PageStream(
   const shapeOrder: number[] = [];
   const topLevelIds: number[] = [];
   const groupChildIds = new Map<number, number[]>();
+  const groupChildChunkIds = new Map<number, number[]>();
+  const listOrders = new Map<number, number[] | null>();
+  const topLevelChunkIds: number[] = [];
+  const geomOrders = new Map<VSection, number[]>();
+  const rowChunkIds = new WeakMap<VRow, number>();
+  let currentGeomOrder: number[] | null = null;
   const unknownCounts = new Map<number, number>();
 
   let inPageSheet = false;
@@ -1091,7 +1141,7 @@ function parseVsd11PageStream(
   let currentShapeIsGroup = false;
   let currentListType = 0;
   let currentGeomIndex = -1;
-  let currentGeomSection: VSection | null = null;
+  let currentGeomSection = null as VSection | null;
   let lastNurbsRow: VRow | null = null;
 
   const ensureCurrentGeom = (sheet: VShapeSheet): VSection => {
@@ -1115,6 +1165,9 @@ function parseVsd11PageStream(
         },
         rows: [],
       };
+      if (currentGeomOrder) {
+        geomOrders.set(section, currentGeomOrder);
+      }
       sheet.sections[key] = section;
     }
     currentGeomSection = section;
@@ -1139,6 +1192,7 @@ function parseVsd11PageStream(
       currentGeomIndex = -1;
       currentGeomSection = null;
       lastNurbsRow = null;
+      currentGeomOrder = null;
 
       if (type === 0x46) {
         inPageSheet = true;
@@ -1163,6 +1217,9 @@ function parseVsd11PageStream(
           type: shapeType,
           geometry: 'none',
         });
+        // Legacy shapes without a local FillAndShadow chunk inherit from style sheets
+        // (not parsed yet); treat the default as "no fill" rather than a solid white fill.
+        shape.sheet.cells.FillPattern = createCell('FillPattern', 0, { unit: 'NUM' });
         shapeMap.set(id, shape);
         shapeOrder.push(id);
         currentShape = shape;
@@ -1203,6 +1260,9 @@ function parseVsd11PageStream(
       if (type === 0x6c) {
         currentGeomIndex += 1;
         currentGeomSection = null;
+        currentGeomOrder = readVsd11ListOrder(pageBytes, chunk);
+      } else if (type === 0x65) {
+        listOrders.set(inPageSheet ? -1 : (currentShape?.id ?? -2), readVsd11ListOrder(pageBytes, chunk));
       }
       continue;
     }
@@ -1236,6 +1296,7 @@ function parseVsd11PageStream(
         }
       } else if (currentListType === 0x65 && type === 0x83 && data.length >= 4) {
         topLevelIds.push(readU32LE(data, 0));
+        topLevelChunkIds.push(id);
       }
       continue;
     }
@@ -1245,6 +1306,7 @@ function parseVsd11PageStream(
     }
 
     const sheet = currentShape.sheet;
+    const rowsBefore = currentGeomSection ? currentGeomSection.rows.length : 0;
 
     switch (type) {
       case 0x83: {
@@ -1256,6 +1318,12 @@ function parseVsd11PageStream(
             groupChildIds.set(currentShape.id, list);
           }
           list.push(childId);
+          let chunkIds = groupChildChunkIds.get(currentShape.id);
+          if (!chunkIds) {
+            chunkIds = [];
+            groupChildChunkIds.set(currentShape.id, chunkIds);
+          }
+          chunkIds.push(id);
         }
         break;
       }
@@ -1730,6 +1798,26 @@ function parseVsd11PageStream(
         trackUnknown(type);
         break;
     }
+
+    // Remember each geometry row's chunk id so rows can be re-ordered by the GeometryList child order.
+    if (currentGeomSection && currentGeomSection.rows.length > rowsBefore) {
+      rowChunkIds.set(currentGeomSection.rows[currentGeomSection.rows.length - 1], id);
+    }
+  }
+
+  // Apply GeometryList child ordering (MoveTo is frequently *not* the first row in chunk order;
+  // reading rows in storage order produced stray diagonal lines and missing segments).
+  for (const shape of shapeMap.values()) {
+    for (const section of Object.values(shape.sheet.sections)) {
+      const order = geomOrders.get(section);
+      if (!order || section.rows.length < 2) {
+        continue;
+      }
+      section.rows = sortByListOrder(section.rows, (row) => rowChunkIds.get(row) ?? -1, order);
+      section.rows.forEach((row, i) => {
+        row.index = i + 1;
+      });
+    }
   }
 
   // Assemble group hierarchies using 0x47 -> 0x65 -> 0x83 child ID references.
@@ -1739,7 +1827,12 @@ function parseVsd11PageStream(
     if (!group || group.type !== 'Group') {
       continue;
     }
-    for (const childId of childIds) {
+    const chunkIds = groupChildChunkIds.get(groupId) ?? [];
+    const pairs = childIds.map((shapeId, i) => ({ shapeId, chunkId: chunkIds[i] ?? -1 }));
+    const orderedChildIds = sortByListOrder(pairs, (p) => p.chunkId, listOrders.get(groupId)).map(
+      (p) => p.shapeId,
+    );
+    for (const childId of orderedChildIds) {
       const child = shapeMap.get(childId);
       if (child && child.id !== groupId) {
         group.shapes.push(child);
@@ -1750,7 +1843,11 @@ function parseVsd11PageStream(
 
   // Place top-level shapes in exact PageSheet z-order (0x46 -> 0x65 -> 0x83).
   const placedIds = new Set<number>();
-  for (const topId of topLevelIds) {
+  const topPairs = topLevelIds.map((shapeId, i) => ({ shapeId, chunkId: topLevelChunkIds[i] ?? -1 }));
+  const orderedTopIds = sortByListOrder(topPairs, (p) => p.chunkId, listOrders.get(-1)).map(
+    (p) => p.shapeId,
+  );
+  for (const topId of orderedTopIds) {
     if (childIdSet.has(topId) || placedIds.has(topId)) {
       continue;
     }
@@ -1813,6 +1910,33 @@ function readVsdV11PointerTree(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       warnings.push(`Failed to extract VSD11 color table (0x16): ${message}`);
+    }
+  }
+
+  // 1b. Font face table (trailer entry 0xd8 -> list of 0xd7 entries). The Character `Font`
+  // value is the zero-based index in this list. Each entry: u32 flags, u32 charset/pitch,
+  // then a NUL-terminated UTF-16LE face name.
+  const fontsPtr = trailerEntries.find((e) => e.type === 0xd8 && e.length > 0);
+  if (fontsPtr) {
+    try {
+      const fontList = parseVsdV11PointerList(extractPointerSlice(docStream, fontsPtr), version, {
+        isTrailer: false,
+        maxDocLength: docStream.length,
+      });
+      fontList.forEach((entry, index) => {
+        if (entry.type !== 0xd7 || entry.length <= 8) return;
+        const bytes = extractPointerSlice(docStream, entry);
+        let name = '';
+        for (let o = 8; o + 1 < bytes.length; o += 2) {
+          const code = bytes[o] | (bytes[o + 1] << 8);
+          if (code === 0) break;
+          name += String.fromCharCode(code);
+        }
+        if (name.trim()) doc.faceNames[index] = name.trim();
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      warnings.push(`Failed to extract VSD11 font table (0xd8): ${message}`);
     }
   }
 

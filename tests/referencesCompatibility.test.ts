@@ -323,6 +323,56 @@ describe.skipIf(!hasStencils || STENCIL_FILES.length === 0)(
 );
 
 describe.skipIf(!hasLegacy)('Legacy binary VSD v11 compatibility & performance (CCR BARRINGTON)', () => {
+  it('orders geometry rows by the GeometryList child order (MoveTo first, no stray diagonal segments)', () => {
+    const result = readVsd(readBytes(LEGACY_DRAWING), path.basename(LEGACY_DRAWING));
+    let sections = 0;
+    let leadingLineTo = 0;
+
+    const visit = (shapes: VShape[]): void => {
+      for (const shape of shapes) {
+        for (const section of Object.values(shape.sheet.sections)) {
+          if (section.name !== 'Geometry' || section.rows.length === 0) continue;
+          sections += 1;
+          const first = section.rows[0].type;
+          if (first === 'LineTo' || first === 'ArcTo') leadingLineTo += 1;
+          section.rows.forEach((row, i) => expect(row.index).toBe(i + 1));
+        }
+        visit(shape.shapes);
+      }
+    };
+    for (const page of result.document.pages) visit(page.shapes);
+
+    expect(sections).toBeGreaterThan(500);
+    expect(leadingLineTo).toBe(0);
+  });
+
+  it('defaults legacy shapes without a local fill to no fill (text boxes must not clip lines)', () => {
+    const result = readVsd(readBytes(LEGACY_DRAWING), path.basename(LEGACY_DRAWING));
+    let textOnlyNoFill = 0;
+    let total = 0;
+    const visit = (shapes: VShape[]): void => {
+      for (const shape of shapes) {
+        total += 1;
+        const hasText = !!shape.text && shape.text.length > 0;
+        const hasGeom = Object.values(shape.sheet.sections).some((x) => x.name === 'Geometry');
+        if (hasText && !hasGeom) {
+          expect(Number(shape.sheet.cells.FillPattern?.value)).toBe(0);
+          textOnlyNoFill += 1;
+        }
+        visit(shape.shapes);
+      }
+    };
+    for (const page of result.document.pages) visit(page.shapes);
+    expect(total).toBeGreaterThan(500);
+    expect(textOnlyNoFill).toBeGreaterThan(100);
+  });
+
+  it('reads the legacy font face table so Character Font ids resolve (Arial)', () => {
+    const result = readVsd(readBytes(LEGACY_DRAWING), path.basename(LEGACY_DRAWING));
+    expect(result.document.faceNames[4]).toBe('Arial');
+    expect(result.warnings).toEqual([]);
+  });
+
   it('decodes 3 pages with 0 warnings, FlipX, TxtXForm, real NURBS, no forced ObjType=2, and fast jump detection', () => {
     const fileName = path.basename(LEGACY_DRAWING);
     const result = readVsd(readBytes(LEGACY_DRAWING), fileName);

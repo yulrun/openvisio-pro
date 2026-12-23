@@ -1377,10 +1377,8 @@ function ArrowMarkerShape({ code, color }: { code: number; color: string }) {
       return <circle cx="5" cy="5" r="3.5" fill="#FFFFFF" stroke={color} strokeWidth={1.2} />;
     case 12: // Filled diamond
       return <path d="M 0 5 L 5 1 L 10 5 L 5 9 Z" fill={color} />;
-    case 13: // Hollow diamond
-      return (
-        <path d="M 1 5 L 5 1.5 L 9 5 L 5 8.5 Z" fill="#FFFFFF" stroke={color} strokeWidth={1.2} />
-      );
+    case 13: // Filled arrow (Visio default connector arrow in legacy files)
+      return <path d="M 0 1 L 10 5 L 0 9 Z" fill={color} />;
     default:
       return <path d="M 0 1 L 10 5 L 0 9 Z" fill={color} />;
   }
@@ -2695,7 +2693,7 @@ function ShapeRendererImpl({
             key={beginMarkerId}
             id={beginMarkerId}
             viewBox="0 0 10 10"
-            refX={beginArrow >= 10 && beginArrow <= 13 ? 5 : 9}
+            refX={beginArrow >= 10 && beginArrow <= 12 ? 5 : 9}
             refY="5"
             markerWidth="7"
             markerHeight="7"
@@ -2711,7 +2709,7 @@ function ShapeRendererImpl({
             key={endMarkerId}
             id={endMarkerId}
             viewBox="0 0 10 10"
-            refX={endArrow >= 10 && endArrow <= 13 ? 5 : 10}
+            refX={endArrow >= 10 && endArrow <= 12 ? 5 : 10}
             refY="5"
             markerWidth="7"
             markerHeight="7"
@@ -2845,6 +2843,44 @@ function ShapeRendererImpl({
           layerState.opacity;
     const dashArray = getDashArray(linePattern, strokeWidthPx);
     const lineCap = getLineCap(Math.round(getResolvedNumber(doc, shape, 'LineCap', 0)));
+
+    // Arrowheads on open 2-D geometry paths (e.g. legacy .vsd lines drawn as plain shapes).
+    const shapeBeginArrow = Math.round(getResolvedNumber(doc, shape, 'BeginArrow', 0));
+    const shapeEndArrow = Math.round(getResolvedNumber(doc, shape, 'EndArrow', 0));
+    const shapeBeginMarkerId = `arrow-b-${page.id}-${shape.id}`;
+    const shapeEndMarkerId = `arrow-e-${page.id}-${shape.id}`;
+    if (shapeBeginArrow > 0) {
+      markerDefs.push(
+        <marker
+          key={shapeBeginMarkerId}
+          id={shapeBeginMarkerId}
+          viewBox="0 0 10 10"
+          refX={shapeBeginArrow >= 10 && shapeBeginArrow <= 12 ? 5 : 9}
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <ArrowMarkerShape code={shapeBeginArrow} color={strokeColor} />
+        </marker>,
+      );
+    }
+    if (shapeEndArrow > 0) {
+      markerDefs.push(
+        <marker
+          key={shapeEndMarkerId}
+          id={shapeEndMarkerId}
+          viewBox="0 0 10 10"
+          refX={shapeEndArrow >= 10 && shapeEndArrow <= 12 ? 5 : 10}
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto"
+        >
+          <ArrowMarkerShape code={shapeEndArrow} color={strokeColor} />
+        </marker>,
+      );
+    }
 
     const cornerRadius = Math.max(0, getResolvedNumber(doc, shape, 'Rounding', 0));
     const paths = buildShapePaths(shape, {
@@ -3013,6 +3049,16 @@ function ShapeRendererImpl({
                 strokeLinecap={lineCap}
                 strokeLinejoin="round"
                 pointerEvents={pathPointerEvents}
+                markerStart={
+                  shapeBeginArrow > 0 && !gp.closed && !gp.noLine
+                    ? `url(#${shapeBeginMarkerId})`
+                    : undefined
+                }
+                markerEnd={
+                  shapeEndArrow > 0 && !gp.closed && !gp.noLine
+                    ? `url(#${shapeEndMarkerId})`
+                    : undefined
+                }
               />
               {isInteractive && isHollow && hasLine && (
                 <path

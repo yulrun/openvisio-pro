@@ -214,3 +214,25 @@
 - `src/store/useEditorStore.ts`: Kept `stencils` shared per browser tab instance (not duplicated per sheet). Added `restoreRememberedStencils()` triggered once per tab session when creating (`newDocument`) or opening (`openFileBytes`) a sheet; if reopening a remembered stencil fails, it warns in diagnostics/status bar and removes the stale entry. Closing a stencil (`closeStencil`) un-remembers it.
 - `tests/recentFiles.test.ts`: Added unit test for recording, listing, reopening, and removing remembered stencils.
 - Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 400/400 passed), `npm run build` (1.80s).
+
+## Pass 25 — Legacy `.vsd` Geometry/Z-Order Fix (List Child Ordering)
+- **Root cause (`src/core/formats/vsd/chunkParsers.ts`):** VSD11 list chunks (`0x6c` GeometryList, `0x65` ShapeList) carry an explicit child-order id array (`u32 subHeaderLen`, `u32 childrenBytes`, sub-header, then ids — the array spills past the chunk's declared `dataLength`). The importer used raw chunk storage order, so 68 of 1290 geometry sections in `CCR BARRINGTON` had `MoveTo` last (diagonal strokes through shapes / missing segments), and page/group z-order ignored the ShapeList order.
+- **Fix:** Added `readVsd11ListOrder` + `sortByListOrder`; geometry rows, page top-level shapes and group children are now sorted by list order (rows re-indexed).
+- **Tests:** `tests/referencesCompatibility.test.ts` regression (fails before fix with 68 leading-LineTo sections, passes after). `typecheck` 0 errors, `test` 32/32 files 401/401, `build` OK.
+- **Open caveats:** Line-weight oddities not visually confirmed; shape style sheets (`LineStyle`/`FillStyle` inheritance) and Masters are not parsed for `.vsd` (shapes lacking local `0x85` fall back to renderer default 0.75pt). Candidate next task.
+
+## Pass 26 — Legacy VSD default fill
+- `chunkParsers.ts`: shapes created from VSD11 page streams default to `FillPattern=0` (no fill); a local `0x86` chunk still overrides. Fixes white text boxes clipping nearby lines.
+- Test: `tests/referencesCompatibility.test.ts` (text-only shapes default to no fill).
+- Caveat: style sheets (trailer `0x1a`, parent chain, shape-header style ids) are still not parsed, so inherited solid fills/line/text styles are not applied; shapes that truly inherit a solid fill will show hollow. Masters not parsed.
+
+## Pass 27 — Arrowheads on 2-D geometry shapes
+- `ShapeRenderer.tsx`: arrowheads were only drawn for 1-D connectors (`ObjType=2`); legacy .vsd draws lines as plain 2-D shapes, so the parsed Begin/EndArrow (63 + 8 in the sample) never rendered. Open, stroked geometry paths on 2-D shapes now get SVG markers. Arrow code 13 now renders as a filled arrow (was a hollow diamond; assumption based on Visio's default connector arrow, unverified).
+- Gates: typecheck, 402/402 tests, build pass. No automated test (SVG rendering); visual check pending.
+- Caveats: arrow size cells not applied (fixed marker size); inherited style-sheet arrows still unparsed.
+
+## Pass 28 — Legacy font face table
+- `chunkParsers.ts`: VSD11 font table (trailer `0xd8` → `0xd7` entries, name = UTF-16LE at offset 8, Character `Font` = list index) now fills `doc.faceNames`. Previously every legacy font fell back to Calibri/Carlito, whose measured widths differ from the sample's Arial, causing early text wrapping.
+- Test added; typecheck/403 tests/build pass. Visual check pending.
+- Note: the arrow-on-2-D-shape change in Pass 27 lives in the shared `ShapeRenderer`, so `.vsdx` shapes get it too.
+- Caveat: if wrapping still differs, next suspects are style-sheet text margins/char sizes (style sheets unparsed).
