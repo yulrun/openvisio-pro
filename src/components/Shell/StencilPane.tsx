@@ -21,6 +21,8 @@ import { MasterThumbnail } from '@/components/Stencils/MasterThumbnail';
 import { isSectionDividerMaster, searchStencils } from '@/core/stencils/stencilManager';
 import { useEditorStore } from '@/store/useEditorStore';
 import type { VMaster, VStencil } from '@/types/visio';
+import { openStencilWithPicker } from '@/utils/fileSystemAccess';
+import { recordOpenedStencil } from '@/utils/recentStencilsStorage';
 
 const DOCUMENT_STENCIL_ID = '__document__';
 const STENCIL_REORDER_MIME = 'application/x-openvisio-stencil-reorder';
@@ -210,6 +212,31 @@ export function StencilPane() {
 
   const toggleStencil = (id: string) => {
     setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleOpenStencilClick = async () => {
+    setMenuOpen(false);
+    const picked = await openStencilWithPicker();
+    if (picked === undefined) {
+      fileInputRef.current?.click();
+      return;
+    }
+    if (picked === null) {
+      return;
+    }
+    try {
+      const buffer = await picked.file.arrayBuffer();
+      await openStencilFile(new Uint8Array(buffer), picked.file.name);
+      void recordOpenedStencil({
+        fileName: picked.file.name,
+        title: picked.file.name.replace(/\.[^.]+$/, ''),
+        handle: picked.handle,
+      });
+    } catch (err) {
+      setStatusMessage(
+        `Failed to read stencil file: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -713,8 +740,7 @@ export function StencilPane() {
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuOpen(false);
-                  fileInputRef.current?.click();
+                  void handleOpenStencilClick();
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] text-[#323130] hover:bg-[#E1ECFA]"
               >

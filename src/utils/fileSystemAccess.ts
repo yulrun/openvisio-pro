@@ -67,6 +67,18 @@ const VISIO_OPEN_TYPES: FilePickerAcceptTypeLike[] = [
   },
 ];
 
+const VISIO_STENCIL_TYPES: FilePickerAcceptTypeLike[] = [
+  {
+    description: 'Visio Stencils',
+    accept: {
+      'application/vnd.ms-visio.stencil': ['.vssx', '.vssm'],
+      'application/vnd.visio': ['.vss', '.vst'],
+      'application/vnd.ms-visio.drawing': ['.vsdx'],
+      'application/vnd.ms-visio.template': ['.vstx'],
+    },
+  },
+];
+
 const SAVE_MIME_MAP: Record<string, { mime: string; description: string }> = {
   vsdx: {
     mime: 'application/vnd.ms-visio.drawing.main+xml',
@@ -198,6 +210,35 @@ export async function openFileWithPicker(): Promise<OpenFilePickerResult | null 
       sizeBytes: file.size,
       handle,
     });
+    return { file, handle };
+  } catch (err) {
+    if (isAbortError(err)) {
+      return null;
+    }
+    return undefined;
+  }
+}
+
+/**
+ * Open a Visio stencil file using the native File System Access picker when supported.
+ * Does NOT overwrite `activeFileHandle` (which belongs to the active drawing).
+ */
+export async function openStencilWithPicker(): Promise<OpenFilePickerResult | null | undefined> {
+  const win = getFileSystemWindow();
+  if (!win || typeof win.showOpenFilePicker !== 'function') {
+    return undefined;
+  }
+
+  try {
+    const handles = await win.showOpenFilePicker({
+      multiple: false,
+      types: VISIO_STENCIL_TYPES,
+    });
+    const handle = handles[0];
+    if (!handle) {
+      return null;
+    }
+    const file = await handle.getFile();
     return { file, handle };
   } catch (err) {
     if (isAbortError(err)) {

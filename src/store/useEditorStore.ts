@@ -9,6 +9,12 @@
 import Papa from 'papaparse';
 import { create } from 'zustand';
 import {
+  listOpenedStencils,
+  removeOpenedStencil,
+  removeOpenedStencilByFileName,
+  reopenRememberedStencilHandle,
+} from '@/utils/recentStencilsStorage';
+import {
   applyBooleanOperation,
   type BooleanOp,
 } from '@/core/boolean/shapeOps';
@@ -480,6 +486,7 @@ const DEFAULT_SNAP_OPTIONS: SnapOptions = {
 
 const INITIAL_DOC_ID = 'doc-1';
 let nextDocSessionSeq = 2;
+let restoredRememberedStencilsAttempted = false;
 const commandStacks = new Map<string, CommandStack<VDocument>>();
 let commandStack = new CommandStack<VDocument>({ maxDepth: 100 });
 commandStacks.set(INITIAL_DOC_ID, commandStack);
@@ -1644,6 +1651,7 @@ export interface EditorState {
 
   // Stencils & Master Editing
   openStencilFile: (bytes: Uint8Array, fileName: string) => Promise<void>;
+  restoreRememberedStencils: () => Promise<void>;
   closeStencil: (stencilId: string) => void;
   createCustomStencil: (title: string) => VStencil;
   addSelectedShapeToStencil: (stencilId: string, name?: string) => void;
@@ -6440,6 +6448,42 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }
     },
 
+    restoreRememberedStencils: async () => {
+      if (restoredRememberedStencilsAttempted || typeof indexedDB === 'undefined') {
+        return;
+      }
+      restoredRememberedStencilsAttempted = true;
+      const saved = await listOpenedStencils();
+      if (saved.length === 0) return;
+
+      for (const entry of saved) {
+        const alreadyLoaded = get().stencils.some(
+          (s) => s.fileName.trim().toLowerCase() === entry.fileName.trim().toLowerCase(),
+        );
+        if (alreadyLoaded) continue;
+
+        const res = await reopenRememberedStencilHandle(entry);
+        if (res.ok) {
+          await get().openStencilFile(res.bytes, res.file.name);
+        } else {
+          await removeOpenedStencil(entry.id);
+          const warnEntry: DiagnosticLogEntry = {
+            id: nextLogId('st'),
+            timestamp: new Date().toISOString(),
+            source: 'stencil',
+            severity: 'warning',
+            fileName: entry.fileName,
+            message: `Could not reopen remembered stencil "${entry.fileName}" (${res.reason}). Removed from saved stencils.`,
+          };
+          set((state) => ({
+            activityLog: appendActivityLog(state.activityLog, [warnEntry]),
+            diagnostics: [...state.diagnostics, warnEntry.message],
+            statusMessage: warnEntry.message,
+          }));
+        }
+      }
+    },
+
     closeStencil: (stencilId) => {
       if (stencilId.startsWith('builtin-')) return;
       const { stencils, editingMaster } = get();
@@ -6448,6 +6492,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (editingMaster && editingMaster.stencilId === stencilId) {
         get().finishEditMaster(false);
       }
+      void removeOpenedStencilByFileName(target.fileName);
       set((state) => ({
         stencils: state.stencils.filter((s) => s.id !== stencilId),
         statusMessage: `Closed stencil "${target.title}".`,
@@ -6923,6 +6968,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         statusMessage: `Created new ${template} drawing.`,
         ...syncHistory(),
       });
+      void get().restoreRememberedStencils();
     },
 
     switchDocument: (docId) => {
@@ -7220,6 +7266,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
             ...syncHistory(),
           };
         });
+        void get().restoreRememberedStencils();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const fileEntry: FileLoadLogEntry = {

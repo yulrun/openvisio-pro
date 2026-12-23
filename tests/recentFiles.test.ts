@@ -9,6 +9,12 @@ import {
   sortRecentFilesNewestFirst,
   type RecentFileRecord,
 } from '@/utils/recentFilesStorage';
+import {
+  listOpenedStencils,
+  recordOpenedStencil,
+  removeOpenedStencilByFileName,
+  reopenRememberedStencilHandle,
+} from '@/utils/recentStencilsStorage';
 
 function createMockHandle(options: {
   name: string;
@@ -265,5 +271,33 @@ describe('Recent Files storage and handle reopening', () => {
     await clearRecentFiles();
     const list3 = await listRecentFiles();
     expect(list3).toEqual([]);
+  });
+
+  it('records, lists, reopens, and un-remembers opened stencils by fileName', async () => {
+    restoreIndexedDb = installMockIndexedDb();
+
+    const stencilHandle = createMockHandle({
+      name: 'TDP - Rack Items.vssx',
+      content: new Uint8Array([5, 6, 7]),
+    });
+
+    await recordOpenedStencil({
+      fileName: 'TDP - Rack Items.vssx',
+      title: 'TDP - Rack Items',
+      handle: stencilHandle,
+    });
+
+    const saved = await listOpenedStencils();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.fileName).toBe('TDP - Rack Items.vssx');
+
+    const reopened = await reopenRememberedStencilHandle(saved[0]!);
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) {
+      expect(Array.from(reopened.bytes)).toEqual([5, 6, 7]);
+    }
+
+    await removeOpenedStencilByFileName('TDP - Rack Items.vssx');
+    expect(await listOpenedStencils()).toEqual([]);
   });
 });

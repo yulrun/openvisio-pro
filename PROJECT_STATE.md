@@ -207,3 +207,10 @@
 - `src/components/Shell/TitleBar.tsx`, `Ribbon.tsx`, `StencilPane.tsx`, `InspectorDock.tsx`, `PageTabs.tsx`, `StatusBar.tsx`, `src/App.tsx`: Greyed out and disabled document menus, ribbon tabs (except **File**), sidebars, page tabs, status bar controls, and canvas shortcuts when `!hasOpenDocument`.
 - `tests/multiDocument.test.ts`: Verified initial `hasOpenDocument === false`, `openDocuments.length === 0`, and returning to `hasOpenDocument === false` when the last sheet is closed.
 - Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 399/399 passed), `npm run build` (1.76s).
+
+## Pass 24 — Remembered Opened Stencils (Per-Tab Shared Memory + Auto-Reopen)
+- `src/utils/recentStencilsStorage.ts`: Added IndexedDB storage (`openvisio-recent-stencils-db`) persisting `FileSystemFileHandle` references for opened stencils (up to 16), deduplicating via `isSameEntry`/`fileName`, and providing `reopenRememberedStencilHandle` + `removeOpenedStencilByFileName`.
+- `src/utils/fileSystemAccess.ts` & `src/components/Shell/StencilPane.tsx`: Added `openStencilWithPicker()` using `showOpenFilePicker()` so opening a stencil records its folder/file handle in IndexedDB (falling back to `<input type="file">` where unsupported).
+- `src/store/useEditorStore.ts`: Kept `stencils` shared per browser tab instance (not duplicated per sheet). Added `restoreRememberedStencils()` triggered once per tab session when creating (`newDocument`) or opening (`openFileBytes`) a sheet; if reopening a remembered stencil fails, it warns in diagnostics/status bar and removes the stale entry. Closing a stencil (`closeStencil`) un-remembers it.
+- `tests/recentFiles.test.ts`: Added unit test for recording, listing, reopening, and removing remembered stencils.
+- Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 400/400 passed), `npm run build` (1.80s).
