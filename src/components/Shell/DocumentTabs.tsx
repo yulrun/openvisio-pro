@@ -19,7 +19,7 @@ export function DocumentTabs() {
     <div
       role="tablist"
       aria-label="Open Documents"
-      className="no-print flex h-7 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-[#D2D0CE] bg-[#E8E6E4] px-1 pt-0.5 select-none"
+      className="no-print flex h-[30px] shrink-0 items-end gap-0.5 overflow-x-auto overflow-y-hidden border-b border-[#D2D0CE] bg-[#E8E6E4] px-1 pt-[3px] select-none"
     >
       {openDocuments.map((session) => {
         const isActive = session.id === activeDocumentId;
@@ -51,7 +51,7 @@ export function DocumentTabs() {
             }}
             className={`group relative flex h-[26px] max-w-[210px] min-w-[110px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-[4px] border-x border-t px-2 text-[11px] transition-colors ${
               isActive
-                ? 'z-10 -mb-px h-[27px] border-[#D2D0CE] border-t-[#2B579A] bg-white font-semibold text-[#201F1E] shadow-[0_-1px_0_0_#2B579A_inset]'
+                ? 'z-10 border-[#D2D0CE] border-t-[#2B579A] bg-white font-semibold text-[#201F1E] shadow-[0_-1px_0_0_#2B579A_inset]'
                 : 'border-transparent bg-[#DFDDDB]/80 text-[#605E5C] hover:border-[#D2D0CE] hover:bg-[#F3F2F1] hover:text-[#201F1E]'
             }`}
           >
