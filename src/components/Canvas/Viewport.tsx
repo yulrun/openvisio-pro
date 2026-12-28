@@ -2163,12 +2163,20 @@ export function Viewport() {
         const topGroup = hitChain[0];
         const selSet = new Set(selectedShapeIds);
         const groupActive = groupContainsId(topGroup, selSet);
-        if (!groupActive) {
+        const isCtrlModifier = e.ctrlKey || e.metaKey;
+        const alreadySelectedIdx = isCtrlModifier
+          ? hitChain.findIndex((s) => selSet.has(s.id))
+          : -1;
+        if (alreadySelectedIdx >= 0) {
+          // Ctrl/Cmd-drag duplication supercedes 2-click drill-down when an ancestor/member is already selected
+          targetChain = hitChain.slice(0, alreadySelectedIdx + 1);
+          targetShape = hitChain[alreadySelectedIdx];
+        } else if (!groupActive) {
           // First click: select top-level Group
           targetChain = [topGroup];
           targetShape = topGroup;
         }
-        // Second click (group or member already selected): select deepest member
+        // Second click (without Ctrl/Cmd): select deepest member
       }
 
       const targetId = targetShape.id;
