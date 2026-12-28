@@ -757,4 +757,42 @@ describe('useEditorStore', () => {
     expect(updated.sheet.cells.TxtPinX).toBeUndefined();
     expect(updated.sheet.cells.TxtPinY).toBeUndefined();
   });
+
+  it('duplicates selected shapes in-place and moves the copy in one undoable Ctrl+Drag transaction', () => {
+    const store = useEditorStore.getState();
+    const rect = store.doc.pages[0].shapes.find((s) => s.sheet.cells.ObjType?.numericValue !== 2)!;
+    expect(rect).toBeDefined();
+    const origPinX = rect.sheet.cells.PinX!.numericValue!;
+    const origPinY = rect.sheet.cells.PinY!.numericValue!;
+    const initialCount = store.doc.pages[0].shapes.length;
+
+    store.selectShapes([rect.id]);
+    store.beginTransaction('Duplicate Shapes');
+    const newIds = store.duplicateSelectedShapes({ offsetX: 0, offsetY: 0 });
+    expect(newIds).toHaveLength(1);
+    expect(newIds[0]).not.toBe(rect.id);
+    expect(useEditorStore.getState().selectedShapeIds).toEqual(newIds);
+
+    store.moveSelectedShapes(2.0, -1.0, { mergeKey: 'ctrl-drag-test' });
+    store.commitTransaction();
+
+    const afterPage = useEditorStore.getState().doc.pages[0];
+    expect(afterPage.shapes).toHaveLength(initialCount + 1);
+
+    const origAfter = afterPage.shapes.find((s) => s.id === rect.id)!;
+    const copyAfter = afterPage.shapes.find((s) => s.id === newIds[0])!;
+    expect(origAfter.sheet.cells.PinX?.numericValue).toBeCloseTo(origPinX, 4);
+    expect(origAfter.sheet.cells.PinY?.numericValue).toBeCloseTo(origPinY, 4);
+    expect(copyAfter.sheet.cells.PinX?.numericValue).toBeCloseTo(origPinX + 2.0, 4);
+    expect(copyAfter.sheet.cells.PinY?.numericValue).toBeCloseTo(origPinY - 1.0, 4);
+
+    // Single Undo removes the duplicate and leaves the original intact
+    store.undo();
+    const undonePage = useEditorStore.getState().doc.pages[0];
+    expect(undonePage.shapes).toHaveLength(initialCount);
+    expect(undonePage.shapes.find((s) => s.id === newIds[0])).toBeUndefined();
+    const origUndone = undonePage.shapes.find((s) => s.id === rect.id)!;
+    expect(origUndone.sheet.cells.PinX?.numericValue).toBeCloseTo(origPinX, 4);
+    expect(origUndone.sheet.cells.PinY?.numericValue).toBeCloseTo(origPinY, 4);
+  });
 });

@@ -1540,7 +1540,7 @@ export interface EditorState {
   addShape: (shape: VShape, parentGroupId?: number) => void;
   dropMaster: (master: VMaster, pinX: number, pinY: number) => VShape | null;
   deleteSelectedShapes: () => void;
-  duplicateSelectedShapes: () => void;
+  duplicateSelectedShapes: (options?: { offsetX?: number; offsetY?: number }) => number[];
   copySelectedShapes: () => void;
   cutSelectedShapes: () => void;
   pasteShapes: (atPoint?: Point2D) => void;
@@ -2699,11 +2699,13 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       });
     },
 
-    duplicateSelectedShapes: () => {
+    duplicateSelectedShapes: (options) => {
       const { doc, activePageId, selectedShapeIds } = get();
       const page = getPageById(doc, activePageId);
-      if (!page || selectedShapeIds.length === 0) return;
+      if (!page || selectedShapeIds.length === 0) return [];
 
+      const offsetX = options?.offsetX ?? 0.25;
+      const offsetY = options?.offsetY ?? -0.25;
       let cursor = getNextShapeId(page);
       const alloc = () => cursor++;
       const newShapes: VShape[] = [];
@@ -2712,13 +2714,23 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       for (const id of selectedShapeIds) {
         const shape = findShapeRecursive(page.shapes, id);
         if (!shape) continue;
+        const chain = findShapeChain(page.shapes, id);
+        const parentMat =
+          chain && chain.length > 1
+            ? getShapeLocalToPageMatrix(chain.slice(0, -1), doc)
+            : null;
         const copy = remapShapeIds(shape, alloc);
-        const offset = 0.25;
         if (isOneDimensionalShape(copy)) {
-          const bx = readNumCell(copy, 'BeginX', 0) + offset;
-          const by = readNumCell(copy, 'BeginY', 0) - offset;
-          const ex = readNumCell(copy, 'EndX', 0) + offset;
-          const ey = readNumCell(copy, 'EndY', 0) - offset;
+          const rawBx = readNumCell(copy, 'BeginX', 0);
+          const rawBy = readNumCell(copy, 'BeginY', 0);
+          const rawEx = readNumCell(copy, 'EndX', 0);
+          const rawEy = readNumCell(copy, 'EndY', 0);
+          const bPt = parentMat ? applyMatrix(parentMat, { x: rawBx, y: rawBy }) : { x: rawBx, y: rawBy };
+          const ePt = parentMat ? applyMatrix(parentMat, { x: rawEx, y: rawEy }) : { x: rawEx, y: rawEy };
+          const bx = bPt.x + offsetX;
+          const by = bPt.y + offsetY;
+          const ex = ePt.x + offsetX;
+          const ey = ePt.y + offsetY;
           copy.sheet.cells.BeginX = createCell('BeginX', bx, { unit: 'IN', formula: fmtIn(bx) });
           copy.sheet.cells.BeginY = createCell('BeginY', by, { unit: 'IN', formula: fmtIn(by) });
           copy.sheet.cells.EndX = createCell('EndX', ex, { unit: 'IN', formula: fmtIn(ex) });
@@ -2726,13 +2738,19 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           const wpRow = copy.sheet.sections.User?.rows.find((r) => !r.del && r.name === 'RouteWaypoints');
           const parsedWp = parseStoredWaypoints(wpRow?.cells.Value?.value);
           if (wpRow && parsedWp) {
-            const shifted = parsedWp.map((p) => ({ x: p.x + offset, y: p.y - offset }));
+            const shifted = parsedWp.map((p) => {
+              const pt = parentMat ? applyMatrix(parentMat, p) : p;
+              return { x: pt.x + offsetX, y: pt.y + offsetY };
+            });
             wpRow.cells.Value = createCell('Value', serializeStoredWaypoints(shifted), { unit: 'STR' });
           }
           ensureConnectorTransformFormulas(copy);
-        } else {
-          const px = readNumCell(copy, 'PinX', 0) + offset;
-          const py = readNumCell(copy, 'PinY', 0) - offset;
+        } else if (parentMat || offsetX !== 0 || offsetY !== 0) {
+          const rawPx = readNumCell(copy, 'PinX', 0);
+          const rawPy = readNumCell(copy, 'PinY', 0);
+          const pPt = parentMat ? applyMatrix(parentMat, { x: rawPx, y: rawPy }) : { x: rawPx, y: rawPy };
+          const px = pPt.x + offsetX;
+          const py = pPt.y + offsetY;
           copy.sheet.cells.PinX = createCell('PinX', px, { unit: 'IN', formula: fmtIn(px) });
           copy.sheet.cells.PinY = createCell('PinY', py, { unit: 'IN', formula: fmtIn(py) });
         }
@@ -2740,7 +2758,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         newIds.push(copy.id);
       }
 
-      if (newShapes.length === 0) return;
+      if (newShapes.length === 0) return [];
 
       const label = newShapes.length === 1 ? 'Duplicate Shape' : `Duplicate ${newShapes.length} Shapes`;
       let current = doc;
@@ -2750,6 +2768,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }
       commandStack.commit();
       commitDoc(current, activePageId, { selectedShapeIds: newIds });
+      return newIds;
     },
 
     copySelectedShapes: () => {

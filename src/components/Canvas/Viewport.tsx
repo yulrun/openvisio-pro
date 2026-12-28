@@ -132,6 +132,7 @@ type InteractionState =
       lastDx: number;
       lastDy: number;
       moved: boolean;
+      ctrlDrag: boolean;
       primaryId: number;
       excludeIds: Set<number>;
     }
@@ -641,6 +642,7 @@ export function Viewport() {
 
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [cursorVisio, setCursorVisio] = useState<Point2D | null>(null);
+  const [isCtrlDuplicating, setIsCtrlDuplicating] = useState(false);
   const [dynamicGuides, setDynamicGuides] = useState<DynamicGuide[]>([]);
   const [activeGlueTarget, setActiveGlueTarget] = useState<GlueTarget | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect2D | null>(null);
@@ -1134,7 +1136,18 @@ export function Viewport() {
           if (!state.moved && distPx < 3) return;
           if (!state.moved) {
             state.moved = true;
-            beginTransaction('Move Shapes');
+            const shouldDuplicate = state.ctrlDrag || e.ctrlKey || e.metaKey;
+            if (shouldDuplicate) {
+              state.ctrlDrag = true;
+              setIsCtrlDuplicating(true);
+              beginTransaction('Duplicate Shapes');
+              const newIds = duplicateSelectedShapes({ offsetX: 0, offsetY: 0 });
+              if (newIds.length > 0) {
+                state.excludeIds = new Set(newIds);
+              }
+            } else {
+              beginTransaction('Move Shapes');
+            }
           }
 
           const rawDx = visioPt.x - state.startVisio.x;
@@ -1602,6 +1615,9 @@ export function Viewport() {
 
       switch (state.kind) {
         case 'move':
+          setIsCtrlDuplicating(false);
+          commitTransaction();
+          break;
         case 'resize':
         case 'rotate':
         case 'connectorEndpoint':
@@ -2192,6 +2208,7 @@ export function Viewport() {
           lastDx: 0,
           lastDy: 0,
           moved: false,
+          ctrlDrag: e.ctrlKey || e.metaKey,
           primaryId: targetId,
           excludeIds,
         };
@@ -2539,6 +2556,14 @@ export function Viewport() {
 
   const handleCanvasContextMenu = (e: ReactMouseEvent<HTMLElement>) => {
     e.preventDefault();
+    // On macOS, Control + Left-Click / Control + Drag triggers `contextmenu` with ctrlKey=true and button!==2.
+    // Suppress it so Control-Drag Duplication never pops up the right-click menu.
+    if (
+      (e.ctrlKey && e.button !== 2) ||
+      (interactionRef.current?.kind === 'move' && interactionRef.current.ctrlDrag)
+    ) {
+      return;
+    }
     const rawPt = clientToVisio(e.clientX, e.clientY);
 
     const hitChain = hitTestShapeChain(e.target, rawPt);
@@ -3527,7 +3552,7 @@ export function Viewport() {
 
   const canvasCursor = spaceHeld
     ? 'grab'
-    : formatPainterStyle !== null
+    : isCtrlDuplicating || formatPainterStyle !== null
       ? 'copy'
       : activeTool === 'connector' ||
           activeTool === 'rectangle' ||
