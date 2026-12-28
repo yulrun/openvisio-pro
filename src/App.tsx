@@ -4,6 +4,7 @@ import { LayersDialog } from '@/components/Inspectors/LayersDialog';
 import { AutoSaveRecoveryBanner } from '@/components/Shell/AutoSaveRecoveryBanner';
 import { BackstageMenu } from '@/components/Shell/BackstageMenu';
 import { CanvasWorkspace } from '@/components/Shell/CanvasWorkspace';
+import { DocumentTabs } from '@/components/Shell/DocumentTabs';
 import { InspectorDock } from '@/components/Shell/InspectorDock';
 import { PageTabs } from '@/components/Shell/PageTabs';
 import { PrintSheetView, triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
@@ -401,6 +402,7 @@ export function App() {
           )}
 
           <div className="flex flex-1 flex-col overflow-hidden">
+            <DocumentTabs />
             <MasterEditorBanner />
             <CanvasWorkspace />
             <PageTabs />

@@ -236,3 +236,8 @@
 - Test added; typecheck/403 tests/build pass. Visual check pending.
 - Note: the arrow-on-2-D-shape change in Pass 27 lives in the shared `ShapeRenderer`, so `.vsdx` shapes get it too.
 - Caveat: if wrapping still differs, next suspects are style-sheet text margins/char sizes (style sheets unparsed).
+
+## Pass 29 — Photoshop/Chrome-Style Document Tabs
+- `src/components/Shell/DocumentTabs.tsx` & `src/App.tsx`: Added the `DocumentTabs` bar at the top of the center workspace area (below the Ribbon/AutoSave banner and constrained between the Shapes and Inspector sidebars), hidden when no documents are open (`!hasOpenDocument`).
+- Each tab displays the Visio icon (`/assets/icons/icon-32.png`) on the left, the document filename (with `*` dirty indicator), a close `×` button (plus middle-click to close), and a `+` New Blank Sheet button; the existing Ribbon `Sheets (N)` dropdown was preserved intact.
+- Verified: `npm run typecheck` (0 errors), `npm run test` (32/32 files, 403/403 passed), `npm run build` (passed in 9.92s).
