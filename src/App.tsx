@@ -9,6 +9,7 @@ import { InspectorDock } from '@/components/Shell/InspectorDock';
 import { PageTabs } from '@/components/Shell/PageTabs';
 import { PrintSheetView, triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { Ribbon } from '@/components/Shell/Ribbon';
+import { SaveBeforeCloseDialog } from '@/components/Shell/SaveBeforeCloseDialog';
 import { ShapeSheetDrawer } from '@/components/Shell/ShapeSheetDrawer';
 import { StatusBar } from '@/components/Shell/StatusBar';
 import { StencilPane } from '@/components/Shell/StencilPane';
@@ -79,6 +80,23 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [autoSaveEnabled, autoSaveIntervalMinutes]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const state = useEditorStore.getState();
+      if (!state.hasOpenDocument) return;
+      const anyDirty =
+        state.hasUnsavedChanges ||
+        state.openDocuments.some(
+          (session) => session.id !== state.activeDocumentId && session.hasUnsavedChanges,
+        );
+      if (!anyDirty) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -436,6 +454,7 @@ export function App() {
         <BackstageMenu />
         <LayersDialog />
         <VisioDialogs />
+        <SaveBeforeCloseDialog />
       </div>
 
       <PrintSheetView />

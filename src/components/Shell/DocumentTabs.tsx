@@ -8,7 +8,7 @@ export function DocumentTabs() {
   const doc = useEditorStore((s) => s.doc);
   const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
   const switchDocument = useEditorStore((s) => s.switchDocument);
-  const closeDocument = useEditorStore((s) => s.closeDocument);
+  const requestCloseDocument = useEditorStore((s) => s.requestCloseDocument);
   const newDocument = useEditorStore((s) => s.newDocument);
 
   if (!hasOpenDocument || openDocuments.length === 0) {
@@ -40,7 +40,7 @@ export function DocumentTabs() {
             onAuxClick={(e) => {
               if (e.button === 1) {
                 e.preventDefault();
-                closeDocument(session.id);
+                requestCloseDocument(session.id);
               }
             }}
             onKeyDown={(e) => {
@@ -73,7 +73,7 @@ export function DocumentTabs() {
               aria-label={`Close ${fileName}`}
               onClick={(e) => {
                 e.stopPropagation();
-                closeDocument(session.id);
+                requestCloseDocument(session.id);
               }}
               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] transition-colors ${
                 isActive

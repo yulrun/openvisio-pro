@@ -391,7 +391,7 @@ export function Ribbon() {
   const activeDocumentId = useEditorStore((s) => s.activeDocumentId);
   const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
   const switchDocument = useEditorStore((s) => s.switchDocument);
-  const closeDocument = useEditorStore((s) => s.closeDocument);
+  const requestCloseDocument = useEditorStore((s) => s.requestCloseDocument);
   const newDocument = useEditorStore((s) => s.newDocument);
   const activePageId = useEditorStore((s) => s.activePageId);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
@@ -2822,8 +2822,8 @@ export function Ribbon() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          closeDocument(session.id);
-                          if (openDocuments.length <= 1) closePopover();
+                          requestCloseDocument(session.id);
+                          closePopover();
                         }}
                         title={`Close ${sessionDoc.metadata.fileName}`}
                         aria-label={`Close ${sessionDoc.metadata.fileName}`}

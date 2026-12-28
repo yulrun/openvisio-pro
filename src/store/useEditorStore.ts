@@ -1427,6 +1427,7 @@ export interface EditorState {
   hasOpenDocument: boolean;
   openDocuments: OpenDocumentSession[];
   activeDocumentId: string;
+  pendingCloseDocumentId: string | null;
   doc: VDocument;
   activePageId: number;
   selectedShapeIds: number[];
@@ -1675,9 +1676,12 @@ export interface EditorState {
   // File I/O & Templates
   newDocument: (template?: TemplateId) => void;
   switchDocument: (docId: string) => void;
+  requestCloseDocument: (docId: string) => void;
+  cancelCloseDocument: () => void;
   closeDocument: (docId: string) => void;
   openFileBytes: (bytes: Uint8Array, fileName: string) => Promise<void>;
   saveDocumentBytes: (format?: VsdxOutputFormat) => Promise<Uint8Array>;
+  saveDocumentBytesForId: (docId: string, format?: VsdxOutputFormat) => Promise<Uint8Array>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1732,6 +1736,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     hasOpenDocument: false,
     openDocuments: [],
     activeDocumentId: '',
+    pendingCloseDocumentId: null,
     doc: initialDoc,
     activePageId: initialPageId,
     selectedShapeIds: [],
@@ -7041,10 +7046,29 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       });
     },
 
+    requestCloseDocument: (docId) => {
+      const state = get();
+      const target = state.openDocuments.find((s) => s.id === docId);
+      if (!target) return;
+      const isDirty =
+        docId === state.activeDocumentId ? state.hasUnsavedChanges : target.hasUnsavedChanges;
+      if (!isDirty) {
+        get().closeDocument(docId);
+        return;
+      }
+      set({ pendingCloseDocumentId: docId });
+    },
+
+    cancelCloseDocument: () => {
+      set({ pendingCloseDocumentId: null });
+    },
+
     closeDocument: (docId) => {
       const state = get();
       const idx = state.openDocuments.findIndex((s) => s.id === docId);
       if (idx === -1) return;
+      const nextPendingCloseId =
+        state.pendingCloseDocumentId === docId ? null : state.pendingCloseDocumentId;
       const closedName =
         docId === state.activeDocumentId
           ? state.doc.metadata.fileName
@@ -7062,6 +7086,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           hasOpenDocument: false,
           openDocuments: [],
           activeDocumentId: '',
+          pendingCloseDocumentId: null,
           doc,
           activePageId: nextPageId,
           selectedShapeIds: [],
@@ -7088,6 +7113,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (docId !== state.activeDocumentId) {
         set({
           openDocuments: remaining,
+          pendingCloseDocumentId: nextPendingCloseId,
           statusMessage: `Closed "${closedName}".`,
         });
         return;
@@ -7104,6 +7130,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       set({
         openDocuments: remaining,
         activeDocumentId: nextTarget.id,
+        pendingCloseDocumentId: nextPendingCloseId,
         doc: nextTarget.doc,
         activePageId: nextTarget.activePageId,
         selectedShapeIds: nextTarget.selectedShapeIds,
@@ -7320,17 +7347,44 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
 
     saveDocumentBytes: async (format) => {
-      const { doc } = get();
-      const docCopy: VDocument = structuredClone(doc);
+      const { activeDocumentId } = get();
+      return get().saveDocumentBytesForId(activeDocumentId, format);
+    },
+
+    saveDocumentBytesForId: async (docId, format) => {
+      const state = get();
+      const isActive = docId === state.activeDocumentId || !docId;
+      const targetSession = state.openDocuments.find((s) => s.id === docId);
+      const sourceDoc = isActive ? state.doc : targetSession?.doc;
+      if (!sourceDoc) {
+        throw new Error(`Document session "${docId}" not found.`);
+      }
+      const docCopy: VDocument = structuredClone(sourceDoc);
       evaluator.evaluateDocument(docCopy);
       docCopy.metadata.modifiedAt = new Date().toISOString();
       const bytes = await writeVsdx(docCopy, format ? { format } : undefined);
-      set({
-        doc: docCopy,
-        legacyUpgradePrompt: false,
-        hasUnsavedChanges: false,
-        statusMessage: `Saved "${docCopy.metadata.fileName}".`,
-      });
+      if (isActive) {
+        set((curr) => ({
+          doc: docCopy,
+          legacyUpgradePrompt: false,
+          hasUnsavedChanges: false,
+          openDocuments: curr.openDocuments.map((s) =>
+            s.id === curr.activeDocumentId
+              ? { ...s, doc: docCopy, hasUnsavedChanges: false, legacyUpgradePrompt: false }
+              : s,
+          ),
+          statusMessage: `Saved "${docCopy.metadata.fileName}".`,
+        }));
+      } else {
+        set((curr) => ({
+          openDocuments: curr.openDocuments.map((s) =>
+            s.id === docId
+              ? { ...s, doc: docCopy, hasUnsavedChanges: false, legacyUpgradePrompt: false }
+              : s,
+          ),
+          statusMessage: `Saved "${docCopy.metadata.fileName}".`,
+        }));
+      }
       return bytes;
     },
   };

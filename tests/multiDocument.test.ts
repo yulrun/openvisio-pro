@@ -45,4 +45,57 @@ describe('Multi-document sessions (switch & close)', () => {
     expect(useEditorStore.getState().openDocuments.length).toBe(initialCount);
     expect(useEditorStore.getState().hasOpenDocument).toBe(false);
   });
+
+  it('prompts before closing dirty documents, closes clean ones immediately, and saves by session ID', async () => {
+    const store = useEditorStore.getState();
+    store.newDocument('blank');
+    const cleanId = useEditorStore.getState().activeDocumentId;
+    expect(useEditorStore.getState().hasUnsavedChanges).toBe(false);
+
+    // Clean document closes immediately without setting pendingCloseDocumentId
+    useEditorStore.getState().requestCloseDocument(cleanId);
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBeNull();
+    expect(useEditorStore.getState().hasOpenDocument).toBe(false);
+
+    // Create two dirty documents
+    useEditorStore.getState().newDocument('blank');
+    const dirtyA = useEditorStore.getState().activeDocumentId;
+    useEditorStore.getState().updateDocumentMetadata({ fileName: 'DirtyA.vsdx' });
+    useEditorStore.getState().addShape(createShape({ id: 101, pinX: 2, pinY: 2 }));
+    expect(useEditorStore.getState().hasUnsavedChanges).toBe(true);
+
+    useEditorStore.getState().newDocument('blank');
+    const dirtyB = useEditorStore.getState().activeDocumentId;
+    useEditorStore.getState().updateDocumentMetadata({ fileName: 'DirtyB.vsdx' });
+    useEditorStore.getState().addShape(createShape({ id: 102, pinX: 4, pinY: 4 }));
+    expect(useEditorStore.getState().hasUnsavedChanges).toBe(true);
+
+    // Requesting close on background dirty tab A prompts instead of closing
+    useEditorStore.getState().requestCloseDocument(dirtyA);
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBe(dirtyA);
+    expect(useEditorStore.getState().openDocuments.some((s) => s.id === dirtyA)).toBe(true);
+
+    // Cancelling clears pendingCloseDocumentId without closing
+    useEditorStore.getState().cancelCloseDocument();
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBeNull();
+    expect(useEditorStore.getState().openDocuments.some((s) => s.id === dirtyA)).toBe(true);
+
+    // Saving background dirty tab A by ID produces valid VSDX bytes and clears its dirty flag
+    const bytesA = await useEditorStore.getState().saveDocumentBytesForId(dirtyA, 'vsdx');
+    expect(bytesA.byteLength).toBeGreaterThan(100);
+    const sessionA = useEditorStore.getState().openDocuments.find((s) => s.id === dirtyA);
+    expect(sessionA?.hasUnsavedChanges).toBe(false);
+
+    // Now requestCloseDocument(dirtyA) closes it immediately
+    useEditorStore.getState().requestCloseDocument(dirtyA);
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBeNull();
+    expect(useEditorStore.getState().openDocuments.some((s) => s.id === dirtyA)).toBe(false);
+
+    // Clean up active dirtyB
+    useEditorStore.getState().requestCloseDocument(dirtyB);
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBe(dirtyB);
+    useEditorStore.getState().closeDocument(dirtyB);
+    expect(useEditorStore.getState().pendingCloseDocumentId).toBeNull();
+    expect(useEditorStore.getState().hasOpenDocument).toBe(false);
+  });
 });
