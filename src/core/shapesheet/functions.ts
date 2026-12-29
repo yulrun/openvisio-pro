@@ -1456,15 +1456,21 @@ const BUILTINS: Record<string, BuiltinFnImpl> = {
   },
 
   GRAVITY: (args) => {
-    if (args.length < 3) return errVal('#VALUE!');
+    if (args.length < 1) return errVal('#VALUE!');
     const val = requireNum(args[0]);
     if (isErr(val)) return val;
-    const b1 = requireNum(args[1]);
+    const b1 = args.length >= 2 ? requireNum(args[1]) : -Math.PI / 3;
     if (isErr(b1)) return b1;
-    const b2 = requireNum(args[2]);
+    const b2 = args.length >= 3 ? requireNum(args[2]) : (2 * Math.PI) / 3;
     if (isErr(b2)) return b2;
-    const chosen = Math.abs(val - b1) <= Math.abs(val - b2) ? b1 : b2;
-    return numVal(chosen, unitOf(args[0]));
+    // Visio GRAVITY(angle, angle1, angle2) returns 0 when angle is within [min, max]
+    // (normalized to (-pi, pi]), or pi (180 deg) when outside to keep text upright.
+    const twoPi = Math.PI * 2;
+    let norm = (((val + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+    if (norm <= -Math.PI) norm += twoPi;
+    const lo = Math.min(b1, b2);
+    const hi = Math.max(b1, b2);
+    return numVal(norm >= lo && norm <= hi ? 0 : Math.PI, 'RAD');
   },
 
   RUNADDON: (args) => {

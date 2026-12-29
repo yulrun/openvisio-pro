@@ -363,8 +363,15 @@ describe('Coordinate & Glue functions', () => {
     expect(evalFn('LOC', p)).toEqual(p);
     expect(evalFn('PNTX', numVal(5))).toEqual(errVal('#VALUE!'));
 
-    expect(evalFn('GRAVITY', numVal(2), numVal(0), numVal(10))).toEqual(numVal(0));
-    expect(evalFn('GRAVITY', numVal(8), numVal(0), numVal(10))).toEqual(numVal(10));
+    expect(evalFn('GRAVITY', numVal(0, 'RAD'), numVal(-Math.PI / 3, 'RAD'), numVal((2 * Math.PI) / 3, 'RAD'))).toEqual(
+      numVal(0, 'RAD'),
+    );
+    expect(evalFn('GRAVITY', numVal(-Math.PI / 2, 'RAD'), numVal(-Math.PI / 3, 'RAD'), numVal((2 * Math.PI) / 3, 'RAD'))).toEqual(
+      numVal(Math.PI, 'RAD'),
+    );
+    expect(evalFn('GRAVITY', numVal(-Math.PI / 2, 'RAD'), numVal(Math.PI / 3, 'RAD'), numVal((-2 * Math.PI) / 3, 'RAD'))).toEqual(
+      numVal(0, 'RAD'),
+    );
     expect(evalFn('WALKGLUE', numVal(1), numVal(2), numVal(0))).toEqual(numVal(0));
     expect(evalFn('RUNADDON', strVal('SomeAddon'))).toEqual(numVal(0));
   });

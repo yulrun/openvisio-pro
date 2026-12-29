@@ -619,9 +619,9 @@ export function buildGeometryPath(
         const radius = (chordLen * chordLen * 0.25 + absA * absA) / (2 * absA);
         const largeArcFlag = absA > chordLen * 0.5 ? 1 : 0;
 
-        // Positive sagitta bulges left/CCW of chord vector in Y-up space,
-        // which sweeps in the negative angle direction (sweep=0) in Y-up.
-        const visioSweep = sagitta > 0 ? 0 : 1;
+        // In Visio Y-up space, positive sagitta bulges right/CW of the chord vector,
+        // which sweeps in the positive angle direction (sweep=1) in Y-up.
+        const visioSweep = sagitta > 0 ? 1 : 0;
         const sweepFlag = mapInfo.flipHandedness ? 1 - visioSweep : visioSweep;
 
         if (mapInfo.isUniformSimilarity) {
@@ -642,7 +642,7 @@ export function buildGeometryPath(
           const aStart = Math.atan2(current.y - cy, current.x - cx);
           const aEnd = Math.atan2(end.y - cy, end.x - cx);
           const span =
-            sagitta > 0 ? -ccwDelta(aEnd, aStart) : ccwDelta(aStart, aEnd);
+            sagitta > 0 ? ccwDelta(aStart, aEnd) : -ccwDelta(aEnd, aStart);
 
           for (let s = 1; s <= curveSamples; s += 1) {
             if (s === curveSamples) {

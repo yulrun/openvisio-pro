@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildShapePaths } from '@/core/geometry/pathBuilder';
 import { loadStencilFromBytes } from '@/core/stencils/stencilManager';
 import { useEditorStore } from '@/store/useEditorStore';
 
@@ -43,6 +44,44 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     const sh = useEditorStore.getState().doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
     expect(sh.sheet.cells.DropOnPageScale?.numericValue).toBeCloseTo(0.5, 6);
     expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(3, 4);
+  });
+
+  it('keeps Rack Unit Legend callout aligned with RU markers on Rack Layouts scale and evaluates brace/text', async () => {
+    const { stencil } = await loadStencilFromBytes(new Uint8Array(fs.readFileSync(FILE)), 'TDP - Rack Items.vssx');
+    const legend = stencil.masters.find((x) => x.name.includes('Rack Unit Legend'))!;
+    expect(legend).toBeDefined();
+
+    useEditorStore.getState().newDocument('blank');
+    const shape = useEditorStore.getState().dropMaster(legend, 4, 5)!;
+    const pid = useEditorStore.getState().activePageId;
+
+    // Swap page scale to Rack Layouts (1" = 1.5")
+    useEditorStore.getState().updatePageDocumentSetup(pid, {
+      pageScaleIn: 1,
+      pageScaleUnit: 'IN',
+      drawingScaleIn: 1.5,
+      drawingScaleUnit: 'IN',
+    });
+
+    const s = useEditorStore.getState();
+    const sh = s.doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
+    const callout = sh.shapes[sh.shapes.length - 1];
+    const ru24 = sh.shapes[23];
+
+    // 24 RUs * (0.25 / 1.5) = 4.0 inches; both callout width and 24th RU top must match
+    expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(4, 4);
+    expect(callout.sheet.cells.Width?.numericValue).toBeCloseTo(4, 4);
+    expect(ru24.sheet.cells.Height?.numericValue).toBeCloseTo(0.25 / 1.5, 4);
+    expect((ru24.sheet.cells.PinY?.numericValue ?? 0) + (ru24.sheet.cells.Height?.numericValue ?? 0) * 0.5).toBeCloseTo(4, 4);
+
+    // Callout text angle via GRAVITY(Angle, -60DEG, 120DEG) must be 180 deg (pi), not -60 deg
+    expect(callout.sheet.cells.TxtAngle?.numericValue).toBeCloseTo(Math.PI, 4);
+
+    // Callout brace ArcTo rows must emit valid SVG arcs (first corner sweep=1 in Y-up)
+    const paths = buildShapePaths(callout, { doc: s.doc, precision: 3 });
+    expect(paths.length).toBe(1);
+    const arcMatches = [...paths[0].d.matchAll(/A\s+[\d.]+\s+[\d.]+\s+0\s+\d\s+(\d)/g)].map((m) => Number(m[1]));
+    expect(arcMatches).toEqual([1, 0, 0, 1]);
   });
 });
 

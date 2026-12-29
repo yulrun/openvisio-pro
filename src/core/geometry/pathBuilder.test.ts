@@ -105,11 +105,11 @@ describe('buildGeometryPath ArcTo', () => {
       { index: 2, type: 'ArcTo', cells: { X: num('X', 2), Y: num('Y', 0), A: num('A', 1) } },
     ]);
 
-    // In Visio Y-up: chord (0,0)->(2,0), positive sagitta +1 bulges UP through (1,1) -> sweep=0.
+    // In Visio Y-up: chord (0,0)->(2,0), positive sagitta +1 bulges RIGHT/DOWN through (1,-1) -> sweep=1.
     const yUp = buildGeometryPath(section);
-    expect(yUp.d).toBe('M 0 0 A 1 1 0 0 0 2 0');
+    expect(yUp.d).toBe('M 0 0 A 1 1 0 0 1 2 0');
 
-    // Under Y-down screen mapping, handedness flips -> sweep=1 (curves visually UP).
+    // Under Y-down screen mapping, handedness flips -> sweep=0 (curves visually DOWN).
     const pageH = 4;
     const yDown = buildGeometryPath(section, {
       mapPoint: (pt) => visioToScreen(pt.x, pt.y, pageH, 1),
@@ -119,7 +119,7 @@ describe('buildGeometryPath ArcTo', () => {
     expect(cmds[1].cmd).toBe('A');
     expect(cmds[1].nums[0]).toBeCloseTo(96, 2); // radius 1in -> 96px
     expect(cmds[1].nums[3]).toBe(0); // largeArcFlag
-    expect(cmds[1].nums[4]).toBe(1); // flipped sweepFlag
+    expect(cmds[1].nums[4]).toBe(0); // flipped sweepFlag
   });
 
   it('sets largeArcFlag for major arcs and emits L for zero sagitta', () => {
@@ -149,9 +149,9 @@ describe('buildGeometryPath ArcTo', () => {
     const cmds = parseCommands(built.d);
     expect(cmds.some((c) => c.cmd === 'A')).toBe(false);
     expect(cmds[0]).toEqual({ cmd: 'M', nums: [0, 0] });
-    // Midpoint sample should pass through (1, 1) mapped -> (2, 1)
+    // Midpoint sample should pass through (1, -1) mapped -> (2, -1)
     expect(cmds[4].nums[0]).toBeCloseTo(2, 3);
-    expect(cmds[4].nums[1]).toBeCloseTo(1, 3);
+    expect(cmds[4].nums[1]).toBeCloseTo(-1, 3);
     expect(cmds[cmds.length - 1]).toEqual({ cmd: 'L', nums: [4, 0] });
   });
 });
