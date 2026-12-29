@@ -9,6 +9,7 @@
 import Papa from 'papaparse';
 import { create } from 'zustand';
 import {
+  clearOpenedStencils,
   listOpenedStencils,
   removeOpenedStencil,
   removeOpenedStencilByFileName,
@@ -1653,6 +1654,7 @@ export interface EditorState {
   // Stencils & Master Editing
   openStencilFile: (bytes: Uint8Array, fileName: string) => Promise<void>;
   restoreRememberedStencils: () => Promise<void>;
+  clearRememberedStencils: () => Promise<number>;
   closeStencil: (stencilId: string) => void;
   createCustomStencil: (title: string) => VStencil;
   addSelectedShapeToStencil: (stencilId: string, name?: string) => void;
@@ -6521,6 +6523,24 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         stencils: state.stencils.filter((s) => s.id !== stencilId),
         statusMessage: `Closed stencil "${target.title}".`,
       }));
+    },
+
+    clearRememberedStencils: async () => {
+      const { stencils, editingMaster } = get();
+      if (editingMaster && !editingMaster.stencilId.startsWith('builtin-')) {
+        get().finishEditMaster(false);
+      }
+      const clearedDbCount = await clearOpenedStencils();
+      const nonBuiltinCount = stencils.filter((s) => !s.id.startsWith('builtin-')).length;
+      const totalCleared = Math.max(clearedDbCount, nonBuiltinCount);
+      set((state) => ({
+        stencils: state.stencils.filter((s) => s.id.startsWith('builtin-')),
+        statusMessage:
+          totalCleared > 0
+            ? `Cleared ${totalCleared} saved stencil(s) from IndexedDB and workspace.`
+            : 'Cleared saved stencil data from IndexedDB.',
+      }));
+      return totalCleared;
     },
 
     createCustomStencil: (title) => {

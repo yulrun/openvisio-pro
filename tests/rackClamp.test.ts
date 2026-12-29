@@ -69,9 +69,18 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     const ru24 = sh.shapes[23];
 
     // 24 RUs * (0.25 / 1.5) = 4.0 inches; both callout width and 24th RU top must match
+    const scale15 = 1 / 1.5;
+    expect(sh.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale15, 4);
     expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(4, 4);
     expect(callout.sheet.cells.Width?.numericValue).toBeCloseTo(4, 4);
-    expect(ru24.sheet.cells.Height?.numericValue).toBeCloseTo(0.25 / 1.5, 4);
+    expect(callout.sheet.cells.Height?.numericValue).toBeCloseTo(0.125 * scale15, 4);
+    expect(callout.sheet.cells.PinX?.numericValue).toBeCloseTo(0.1125 * scale15, 4);
+    expect(callout.sheet.sections.Control?.rows.find((r) => r.name === 'Row_2')?.cells.Y?.numericValue).toBeCloseTo(-0.125 * scale15, 4);
+    expect(callout.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((12 / 72) * scale15, 4);
+    expect(callout.sheet.cells.TxtWidth?.numericValue).toBeCloseTo(5 * (12 / 72) * scale15, 4);
+    expect(ru24.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale15, 4);
+    expect(ru24.sheet.cells.Height?.numericValue).toBeCloseTo(0.25 * scale15, 4);
+    expect(ru24.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((8 / 72) * scale15, 4);
     expect((ru24.sheet.cells.PinY?.numericValue ?? 0) + (ru24.sheet.cells.Height?.numericValue ?? 0) * 0.5).toBeCloseTo(4, 4);
 
     // Callout text angle via GRAVITY(Angle, -60DEG, 120DEG) must be 180 deg (pi), not -60 deg
@@ -82,6 +91,29 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     expect(paths.length).toBe(1);
     const arcMatches = [...paths[0].d.matchAll(/A\s+[\d.]+\s+[\d.]+\s+0\s+\d\s+(\d)/g)].map((m) => Number(m[1]));
     expect(arcMatches).toEqual([1, 0, 0, 1]);
+
+    // Also verify 1:4 scale scales every dimension & font proportionally without overlap
+    useEditorStore.getState().updatePageDocumentSetup(pid, {
+      pageScaleIn: 1,
+      pageScaleUnit: 'IN',
+      drawingScaleIn: 4,
+      drawingScaleUnit: 'IN',
+    });
+    const s4 = useEditorStore.getState();
+    const sh4 = s4.doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
+    const callout4 = sh4.shapes[sh4.shapes.length - 1];
+    const ru24_4 = sh4.shapes[23];
+    const scale4 = 0.25;
+    expect(sh4.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(sh4.sheet.cells.Height?.numericValue).toBeCloseTo(24 * 0.25 * scale4, 4);
+    expect(ru24_4.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(ru24_4.sheet.cells.Height?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(ru24_4.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((8 / 72) * scale4, 4);
+    expect(callout4.sheet.cells.Height?.numericValue).toBeCloseTo(0.125 * scale4, 4);
+    expect(callout4.sheet.cells.PinX?.numericValue).toBeCloseTo(0.1125 * scale4, 4);
+    expect(callout4.sheet.sections.Control?.rows.find((r) => r.name === 'Row_2')?.cells.Y?.numericValue).toBeCloseTo(-0.125 * scale4, 4);
+    expect(callout4.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((12 / 72) * scale4, 4);
+    expect(callout4.sheet.cells.TxtWidth?.numericValue).toBeCloseTo(5 * (12 / 72) * scale4, 4);
   });
 });
 

@@ -795,4 +795,17 @@ describe('useEditorStore', () => {
     expect(origUndone.sheet.cells.PinX?.numericValue).toBeCloseTo(origPinX, 4);
     expect(origUndone.sheet.cells.PinY?.numericValue).toBeCloseTo(origPinY, 4);
   });
+
+  it('clears non-built-in saved stencils via clearRememberedStencils while preserving built-ins', async () => {
+    const store = useEditorStore.getState();
+    const builtinCount = store.stencils.filter((s) => s.id.startsWith('builtin-')).length;
+    store.createCustomStencil('Temp Custom');
+    expect(useEditorStore.getState().stencils.length).toBeGreaterThan(builtinCount);
+
+    const cleared = await useEditorStore.getState().clearRememberedStencils();
+    expect(cleared).toBeGreaterThanOrEqual(1);
+    const remaining = useEditorStore.getState().stencils;
+    expect(remaining).toHaveLength(builtinCount);
+    expect(remaining.every((s) => s.id.startsWith('builtin-'))).toBe(true);
+  });
 });

@@ -178,6 +178,25 @@ export async function removeOpenedStencilByFileName(fileName: string): Promise<v
   }
 }
 
+export async function clearOpenedStencils(): Promise<number> {
+  if (!hasIndexedDb()) return 0;
+
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openDatabase();
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const existing = (await requestToPromise(store.getAll())) as RememberedStencilRecord[];
+    await requestToPromise(store.clear());
+    await transactionDone(tx);
+    return existing.length;
+  } catch {
+    return 0;
+  } finally {
+    db?.close();
+  }
+}
+
 export async function reopenRememberedStencilHandle(
   record: RememberedStencilRecord,
 ): Promise<OpenRecentFileResult> {

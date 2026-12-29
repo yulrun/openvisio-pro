@@ -167,6 +167,8 @@ export function BackstageMenu() {
   const clearFileLoadLog = useEditorStore((s) => s.clearFileLoadLog);
   const formatLogsReport = useEditorStore((s) => s.formatLogsReport);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const clearRememberedStencils = useEditorStore((s) => s.clearRememberedStencils);
+  const stencils = useEditorStore((s) => s.stencils);
 
   const [section, setSection] = useState<BackstageSection>('new');
   const [saveFormat, setSaveFormat] = useState<VsdxOutputFormat>('vsdx');
@@ -246,6 +248,15 @@ export function BackstageMenu() {
     clearActivityLog();
     clearFileLoadLog();
     setStatusMessage('Cleared loaded files and error log.');
+  };
+
+  const handleClearSavedStencils = async () => {
+    const count = await clearRememberedStencils();
+    flashSaved(
+      count > 0
+        ? `Cleared ${count} saved stencil(s) from IndexedDB`
+        : 'Cleared saved stencil storage',
+    );
   };
 
   useEffect(() => {
@@ -1258,6 +1269,25 @@ export function BackstageMenu() {
                       value="Disabled (vbaProject.bin preserved if present)"
                     />
                   </dl>
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#EDEBE9] pt-3">
+                    <div>
+                      <div className="text-[11px] font-semibold text-[#323130]">
+                        Saved Stencils (IndexedDB)
+                      </div>
+                      <div className="text-[11px] text-[#605E5C]">
+                        {stencils.filter((s) => !s.id.startsWith('builtin-')).length} custom stencil(s) currently loaded
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearSavedStencils()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-[#C8C6C4] bg-white px-2.5 py-1 text-[11px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+                      title="Clear remembered custom stencils from browser IndexedDB and close them"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[#A4262C]" />
+                      Clear Saved Stencils
+                    </button>
+                  </div>
                 </div>
               </div>
 
