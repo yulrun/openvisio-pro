@@ -47,6 +47,7 @@ import {
   REL_TYPE_PAGES,
   REL_TYPE_VBA,
   VISIO_MAIN_NS,
+  getRelsPath,
   normalizePartPath,
   parseXml,
   resolveRelTarget,
@@ -1296,6 +1297,37 @@ function writeMasters(
     }
   }
   if (orderedEntries.length === 0) {
+    const mastersPartPath = findPartByRelType(
+      pkg,
+      documentPartPath,
+      REL_TYPE_MASTERS,
+      DEFAULT_MASTERS_PATH,
+    );
+    const { usedPartPaths } = collectExistingIndexedRels(
+      pkg,
+      mastersPartPath,
+      'Master',
+      REL_TYPE_MASTER,
+    );
+    for (const oldPath of usedPartPaths) {
+      pkg.deletePart(oldPath);
+      const oldRelsPath = getRelsPath(oldPath);
+      if (pkg.hasPart(oldRelsPath)) {
+        pkg.deletePart(oldRelsPath);
+      }
+    }
+    if (pkg.hasPart(mastersPartPath)) {
+      pkg.deletePart(mastersPartPath);
+    }
+    const mastersRelsPath = getRelsPath(mastersPartPath);
+    if (pkg.hasPart(mastersRelsPath)) {
+      pkg.deletePart(mastersRelsPath);
+    }
+    const existingDocRels = pkg.getRelationships(documentPartPath);
+    const filteredDocRels = existingDocRels.filter((r) => r.type !== REL_TYPE_MASTERS);
+    if (filteredDocRels.length !== existingDocRels.length) {
+      pkg.setRelationships(documentPartPath, filteredDocRels);
+    }
     return;
   }
 

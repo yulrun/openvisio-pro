@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -74,6 +75,7 @@ import {
   Underline,
   Undo2,
   Ungroup,
+  Unlink,
   Upload,
   ZoomIn,
 } from 'lucide-react';
@@ -437,6 +439,8 @@ export function Ribbon() {
   const addPage = useEditorStore((s) => s.addPage);
   const sanitizeStencilColouring = useEditorStore((s) => s.sanitizeStencilColouring);
   const sanitizeOpenStencilsColouring = useEditorStore((s) => s.sanitizeOpenStencilsColouring);
+  const clearMasterLinking = useEditorStore((s) => s.clearMasterLinking);
+  const [confirmClearMastersOpen, setConfirmClearMastersOpen] = useState(false);
   const recolorShapesByStyle = useEditorStore((s) => s.recolorShapesByStyle);
   const removeShapesByStyle = useEditorStore((s) => s.removeShapesByStyle);
   const [recolorFrom, setRecolorFrom] = useState<string>(QUICK_STYLES[1].label);
@@ -2027,16 +2031,16 @@ export function Ribbon() {
             {/* Tooling */}
             <RibbonGroup title="Tooling">
               <div className="flex items-center gap-1.5">
-                {/* Stacked compact Sanitize buttons */}
-                <div className="flex flex-col gap-1">
+                {/* Stacked compact Sanitize & Master Linking buttons */}
+                <div className="flex flex-col gap-0.5">
                   <button
                     type="button"
                     title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
                     onClick={() => sanitizeStencilColouring()}
-                    className="flex h-6 items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
+                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
                   >
-                    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
-                      <svg width="11" height="14" viewBox="0 0 22 28" aria-hidden="true">
+                    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      <svg width="10" height="13" viewBox="0 0 22 28" aria-hidden="true">
                         <path
                           d="M1 1 H15 L21 7 V27 H1 Z"
                           fill="#FFFFFF"
@@ -2066,16 +2070,25 @@ export function Ribbon() {
                     type="button"
                     title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
                     onClick={() => sanitizeOpenStencilsColouring()}
-                    className="flex h-6 items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
+                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
                   >
-                    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
-                      <LayoutGrid className="h-3.5 w-3.5 text-[#2B579A]" strokeWidth={1.8} />
+                    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      <LayoutGrid className="h-3 w-3 text-[#2B579A]" strokeWidth={1.8} />
                       <Sparkles
                         className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
                         strokeWidth={2.3}
                       />
                     </span>
                     <span className="whitespace-nowrap">Sanitize Stencils</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Clear Master Linking: removes all saved master stencil data (visio/masters/masters.xml) from the currently opened sheet and detaches shapes while preserving their appearance and data."
+                    onClick={() => setConfirmClearMastersOpen(true)}
+                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#A4262C] hover:border-[#A4262C]/40 hover:bg-[#FDE7E9]"
+                  >
+                    <Unlink className="h-3 w-3 shrink-0" strokeWidth={1.9} />
+                    <span className="whitespace-nowrap">Clear Master Linking</span>
                   </button>
                 </div>
 
@@ -3550,6 +3563,18 @@ export function Ribbon() {
           )}
         </FixedPopover>
       )}
+
+      {confirmClearMastersOpen && (
+        <ClearMasterLinkingDialog
+          savedMastersCount={Object.keys(doc.masters).length}
+          fileName={doc.metadata.fileName || 'Drawing1.vsdx'}
+          onCancel={() => setConfirmClearMastersOpen(false)}
+          onConfirm={() => {
+            setConfirmClearMastersOpen(false);
+            clearMasterLinking();
+          }}
+        />
+      )}
     </nav>
   );
 }
@@ -3764,5 +3789,101 @@ function IconToggleBtn({
     >
       {children}
     </button>
+  );
+}
+
+function ClearMasterLinkingDialog({
+  savedMastersCount,
+  fileName,
+  onCancel,
+  onConfirm,
+}: {
+  savedMastersCount: number;
+  fileName: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="clear-master-linking-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onCancel();
+        }
+      }}
+    >
+      <div className="w-full max-w-[440px] overflow-hidden rounded-md border border-[#C8C6C4] bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#E1DFDD] bg-[#F3F2F1] px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-[#A4262C]" />
+            <h2
+              id="clear-master-linking-title"
+              className="text-[13px] font-semibold text-[#201F1E]"
+            >
+              Clear Master Linking
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Close"
+            className="rounded px-1.5 py-0.5 text-sm leading-none text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="space-y-2.5 px-4 py-3.5 text-[12px] leading-relaxed text-[#323130]">
+          <p>
+            Are you sure you want to clear all saved master data (
+            <code className="rounded bg-[#F3F2F1] px-1 py-0.5 text-[11px]">
+              visio/masters/masters.xml
+            </code>
+            ) from <span className="font-semibold text-[#201F1E]">{fileName}</span>?
+          </p>
+          <p className="text-[#605E5C]">
+            This will detach all shapes from their Master links while preserving their current
+            geometry, text, formatting, and data locally. Newly dropped shapes from updated
+            stencils will use the latest stencil definitions.
+          </p>
+          <div className="rounded border border-[#E1DFDD] bg-[#FAF9F8] px-3 py-2 text-[11px] text-[#605E5C]">
+            Saved masters in this sheet:{' '}
+            <span className="font-semibold text-[#201F1E]">{savedMastersCount}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-[#E1DFDD] bg-[#FAF9F8] px-4 py-2.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded border border-[#C8C6C4] bg-white px-3 py-1.5 text-[12px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="inline-flex items-center gap-1.5 rounded bg-[#A4262C] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#8E1F24]"
+          >
+            <Unlink className="h-3.5 w-3.5" />
+            Clear Master Linking
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

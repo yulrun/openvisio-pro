@@ -80,6 +80,7 @@ import {
   createSheetTitleMaster,
 } from '@/core/stencils/sheetBasicsMasters';
 import {
+  clearDocumentMasterLinking,
   createSectionHeaderMaster,
   exportStencilToVssx,
   formatVisioSectionHeaderName,
@@ -1663,6 +1664,8 @@ export interface EditorState {
   sanitizeStencilColouring: () => void;
   /** Same sanitizing applied to every user-opened (non built-in) stencil's masters. */
   sanitizeOpenStencilsColouring: () => void;
+  /** Materialize inherited master data onto local shapes and clear all saved masters (`visio/masters/masters.xml`). */
+  clearMasterLinking: () => void;
   renameStencilMaster: (stencilId: string, masterId: number, nextLabel: string) => void;
   deleteStencilMaster: (stencilId: string, masterId: number) => void;
   moveStencilMaster: (
@@ -6723,6 +6726,34 @@ export const useEditorStore = create<EditorState>()((set, get) => {
             : frozen + actions + flags === 0
               ? `Sanitize Colouring (${count} stencil${count === 1 ? '' : 's'}): already clean.`
               : `Sanitize Colouring (${modifiedStencils}/${count} stencil${count === 1 ? '' : 's'}): froze ${frozen} cells, removed ${actions} actions and ${flags} flags. Export modified stencils to save.`,
+      });
+    },
+
+    clearMasterLinking: () => {
+      const { doc } = get();
+      const prevDoc = doc;
+      const { doc: clearedDoc, detachedShapes, clearedMasters } = clearDocumentMasterLinking(doc);
+      if (detachedShapes === 0 && clearedMasters === 0) {
+        set({
+          statusMessage:
+            'Clear Master Linking: no saved masters or master links found in this sheet.',
+        });
+        return;
+      }
+
+      const cmd: Command<VDocument> = {
+        label: 'Clear Master Linking',
+        execute() {
+          return structuredClone(clearedDoc);
+        },
+        undo() {
+          return prevDoc;
+        },
+      };
+      const nextDoc = commandStack.execute(cmd, doc);
+      commitDocAllPages(nextDoc, {
+        editingMaster: null,
+        statusMessage: `Cleared ${clearedMasters} saved master${clearedMasters === 1 ? '' : 's'} and detached ${detachedShapes} shape${detachedShapes === 1 ? '' : 's'} from master links.`,
       });
     },
 

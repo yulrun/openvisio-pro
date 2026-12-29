@@ -10,13 +10,18 @@ import { readVsd } from '@/core/formats/vsd/chunkParsers';
 import { readVsdx } from '@/core/formats/vsdx/reader';
 import { writeVsdx } from '@/core/formats/vsdx/writer';
 import { getShapeBoundingBoxInPage } from '@/core/geometry/transforms';
-import { resolveShapeCell } from '@/core/shapesheet/inheritance';
+import {
+  findMasterShape,
+  resolveEffectiveSections,
+  resolveShapeCell,
+} from '@/core/shapesheet/inheritance';
 import { createBuiltinStencils } from '@/core/stencils/builtinStencils';
 import type {
   VCell,
   VDocument,
   VMaster,
   VPage,
+  VSection,
   VShape,
   VShapeSheet,
   VStencil,
@@ -632,4 +637,145 @@ export async function exportStencilToVssx(stencil: VStencil): Promise<Uint8Array
   });
 
   return writeVsdx(doc, { format: 'vssx', preserveRawArchive: false });
+}
+
+export interface ClearMasterLinkingResult {
+  doc: VDocument;
+  detachedShapes: number;
+  clearedMasters: number;
+}
+
+function isInhCellFormula(cell: VCell | undefined): boolean {
+  return cell?.formula?.trim().toLowerCase() === 'inh';
+}
+
+function hasCachedInhValue(cell: VCell | undefined, doc: VDocument): cell is VCell {
+  if (!isInhCellFormula(cell) || !cell) {
+    return false;
+  }
+  const trimmed = (cell.value ?? '').trim();
+  if (trimmed === '' || trimmed.toLowerCase() === 'themed') {
+    return false;
+  }
+  if (typeof cell.numericValue === 'number' && Number.isFinite(cell.numericValue)) {
+    return true;
+  }
+  return doc.metadata.sourceFormat !== 'new';
+}
+
+function materializeShapeFromMaster(
+  sourceDoc: VDocument,
+  shape: VShape,
+  idMap: Map<number, number>,
+): number {
+  let detached = 0;
+  const hasMasterLink = shape.masterId !== undefined || shape.masterShapeId !== undefined;
+  const masterShape = findMasterShape(sourceDoc, shape);
+
+  if (masterShape) {
+    if (masterShape.id !== shape.id && !idMap.has(masterShape.id)) {
+      idMap.set(masterShape.id, shape.id);
+    }
+
+    if (shape.lineStyle === undefined && masterShape.lineStyle !== undefined) {
+      shape.lineStyle = masterShape.lineStyle;
+    }
+    if (shape.fillStyle === undefined && masterShape.fillStyle !== undefined) {
+      shape.fillStyle = masterShape.fillStyle;
+    }
+    if (shape.textStyle === undefined && masterShape.textStyle !== undefined) {
+      shape.textStyle = masterShape.textStyle;
+    }
+
+    if ((!shape.text || shape.text.length === 0) && masterShape.text && masterShape.text.length > 0) {
+      shape.text = structuredClone(masterShape.text);
+    }
+    if (!shape.foreignData && masterShape.foreignData) {
+      shape.foreignData = structuredClone(masterShape.foreignData);
+    }
+
+    for (const [cellName, masterCell] of Object.entries(masterShape.sheet.cells)) {
+      const localCell = shape.sheet.cells[cellName];
+      if (!localCell) {
+        shape.sheet.cells[cellName] = { ...masterCell };
+      } else if (isInhCellFormula(localCell)) {
+        if (hasCachedInhValue(localCell, sourceDoc)) {
+          const merged: VCell = {
+            ...masterCell,
+            value: localCell.value,
+            unit: localCell.unit ?? masterCell.unit,
+          };
+          if (localCell.numericValue !== undefined) {
+            merged.numericValue = localCell.numericValue;
+          }
+          shape.sheet.cells[cellName] = merged;
+        } else {
+          shape.sheet.cells[cellName] = { ...masterCell };
+        }
+      }
+    }
+
+    const effectiveSections = resolveEffectiveSections(sourceDoc, shape);
+    const nextSections: Record<string, VSection> = {};
+    for (const [secKey, eff] of Object.entries(effectiveSections)) {
+      nextSections[secKey] = {
+        name: eff.section.name,
+        ...(eff.section.index !== undefined ? { index: eff.section.index } : {}),
+        cells: Object.fromEntries(
+          Object.entries(eff.section.cells).map(([k, c]) => [k, { ...c }]),
+        ),
+        rows: eff.rows.map((entry) => ({
+          ...(entry.row.index !== undefined ? { index: entry.row.index } : {}),
+          ...(entry.row.name !== undefined ? { name: entry.row.name } : {}),
+          ...(entry.row.type !== undefined ? { type: entry.row.type } : {}),
+          cells: Object.fromEntries(
+            Object.entries(entry.row.cells).map(([k, c]) => [k, { ...c }]),
+          ),
+        })),
+      };
+    }
+    shape.sheet.sections = nextSections;
+  }
+
+  if (hasMasterLink) {
+    detached += 1;
+    delete shape.masterId;
+    delete shape.masterShapeId;
+  }
+
+  for (const child of shape.shapes) {
+    detached += materializeShapeFromMaster(sourceDoc, child, idMap);
+  }
+
+  return detached;
+}
+
+/**
+ * Materialize all Master-inherited cells, sections, text, and styles onto local shapes
+ * across every page, detach `masterId` / `masterShapeId`, and clear `doc.masters`
+ * (`visio/masters/masters.xml`).
+ */
+export function clearDocumentMasterLinking(doc: VDocument): ClearMasterLinkingResult {
+  const clearedMasters = Object.keys(doc.masters).length;
+  const nextDoc = structuredClone(doc);
+  let detachedShapes = 0;
+
+  for (const page of nextDoc.pages) {
+    for (const topShape of page.shapes) {
+      const idMap = new Map<number, number>();
+      detachedShapes += materializeShapeFromMaster(doc, topShape, idMap);
+      if (idMap.size > 0) {
+        rewriteShapeTreeFormulaRefs(topShape, idMap);
+      }
+    }
+  }
+
+  nextDoc.masters = {};
+  delete nextDoc.masterOrder;
+
+  return {
+    doc: nextDoc,
+    detachedShapes,
+    clearedMasters,
+  };
 }
