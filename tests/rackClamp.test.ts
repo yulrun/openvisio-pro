@@ -115,6 +115,44 @@ describe.skipIf(!fs.existsSync(FILE))('rack clamp', () => {
     expect(callout4.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((12 / 72) * scale4, 4);
     expect(callout4.sheet.cells.TxtWidth?.numericValue).toBeCloseTo(5 * (12 / 72) * scale4, 4);
   });
+
+  const TWR_FILE = path.resolve(__dirname, '../references/drawings/FIG 2-02 - REM - RACK 01 - 126.200 MHz - TWR PRI.vsdx');
+  it.skipIf(!fs.existsSync(TWR_FILE))('scales Rack Unit Legend (Standalone) on a new page in existing TWR PRI.vsdx', async () => {
+    const { stencil } = await loadStencilFromBytes(new Uint8Array(fs.readFileSync(FILE)), 'TDP - Rack Items.vssx');
+    const legend = stencil.masters.find((x) => x.nameU === 'Rack Unit Legend (Standalone)')!;
+    expect(legend).toBeDefined();
+
+    const docBytes = new Uint8Array(fs.readFileSync(TWR_FILE));
+    await useEditorStore.getState().openFileBytes(docBytes, 'FIG 2-02 - REM - RACK 01 - 126.200 MHz - TWR PRI.vsdx');
+    useEditorStore.getState().addPage({ name: 'Test Page' });
+    const pid = useEditorStore.getState().activePageId;
+    useEditorStore.getState().updatePageDocumentSetup(pid, {
+      pageScaleIn: 1,
+      pageScaleUnit: 'IN',
+      drawingScaleIn: 4,
+      drawingScaleUnit: 'IN',
+    });
+
+    const shape = useEditorStore.getState().dropMaster(legend, 4, 5)!;
+    expect(shape).toBeDefined();
+
+    const s = useEditorStore.getState();
+    const sh = s.doc.pages.find((p) => p.id === pid)!.shapes.find((x) => x.id === shape.id)!;
+    const callout = sh.shapes[sh.shapes.length - 1];
+    const ru24 = sh.shapes[23];
+    const scale4 = 0.25;
+
+    expect(sh.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(sh.sheet.cells.Height?.numericValue).toBeCloseTo(24 * 0.25 * scale4, 4);
+    expect(ru24.sheet.cells.Width?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(ru24.sheet.cells.Height?.numericValue).toBeCloseTo(0.25 * scale4, 4);
+    expect(ru24.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((8 / 72) * scale4, 4);
+    expect(callout.sheet.cells.Height?.numericValue).toBeCloseTo(0.125 * scale4, 4);
+    expect(callout.sheet.cells.PinX?.numericValue).toBeCloseTo(0.1125 * scale4, 4);
+    expect(callout.sheet.sections.Control?.rows.find((r) => r.name === 'Row_2')?.cells.Y?.numericValue).toBeCloseTo(-0.125 * scale4, 4);
+    expect(callout.sheet.sections.Character?.rows[0]?.cells.Size?.numericValue).toBeCloseTo((12 / 72) * scale4, 4);
+    expect(callout.sheet.cells.TxtWidth?.numericValue).toBeCloseTo(5 * (12 / 72) * scale4, 4);
+  });
 });
 
 describe.skipIf(!fs.existsSync(FILE))('sanitize colouring', () => {
